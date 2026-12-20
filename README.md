@@ -36,6 +36,7 @@ rem Windows (cmd)
 curl -fsSLo install.cmd https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/install.cmd && install.cmd
 ```
 
+The Windows script installs into `%USERPROFILE%\chipc` and adds it to your PATH.
 In PowerShell write `curl.exe` instead of `curl`, and start the script with `.\install.cmd`.
 
 ```sh

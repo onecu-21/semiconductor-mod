@@ -35,6 +35,7 @@ rem Windows (cmd)
 curl -fsSLo install.cmd https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/install.cmd && install.cmd
 ```
 
+Windows 스크립트는 `%USERPROFILE%\chipc`에 설치하고 PATH에 등록합니다.
 PowerShell에서는 `curl` 대신 `curl.exe`라고 쓰고, 스크립트는 `.\install.cmd`로 실행합니다.
 
 ```sh

@@ -24,7 +24,18 @@ if not exist "%CHIPC_DIR%" mkdir "%CHIPC_DIR%" || goto :fail
 "%SystemRoot%\System32\tar.exe" -xf "%tmpdir%\%file%" -C "%CHIPC_DIR%" || goto :fail
 rmdir /s /q "%tmpdir%"
 echo installed %CHIPC_DIR%\chipc.exe
-echo To run it as "chipc", add %CHIPC_DIR% to your PATH.
+
+rem Add the folder to the user's PATH. setx would cut a long PATH off and mix
+rem the system PATH into it, so edit the registry value and keep its type.
+rem Setting and removing a dummy variable tells running programs to reload.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "$ErrorActionPreference='Stop'; $d=$env:CHIPC_DIR.TrimEnd('\'); $k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $p=[string]$k.GetValue('Path','','DoNotExpandEnvironmentNames'); $have=$p.Split(';') | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') }; if ($have -notcontains $d) { $k.SetValue('Path', ((@($p.TrimEnd(';'), $d) | Where-Object { $_ }) -join ';'), 'ExpandString'); [Environment]::SetEnvironmentVariable('CHIPC_REFRESH','1','User'); [Environment]::SetEnvironmentVariable('CHIPC_REFRESH',$null,'User'); Write-Host 'added to your PATH' } else { Write-Host 'already on your PATH' }"
+if errorlevel 1 (
+    echo chipc: could not change PATH, add %CHIPC_DIR% to it yourself 1>&2
+    exit /b 1
+)
+
+rem Also make "chipc" work in this window right away.
+endlocal & set "PATH=%PATH%;%CHIPC_DIR%"
 exit /b 0
 
 :fail
