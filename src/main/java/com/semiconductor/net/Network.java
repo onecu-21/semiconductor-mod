@@ -17,6 +17,7 @@ import net.minecraft.world.item.Items;
 import com.semiconductor.chip.ChipFile;
 import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.sim.SimException;
+import com.semiconductor.world.KeyboardBlockEntity;
 import com.semiconductor.world.ChipItem;
 import com.semiconductor.world.ChipLibrary;
 import com.semiconductor.world.Content;
@@ -36,8 +37,10 @@ public final class Network {
 		toClient.register(Payloads.UploadResult.TYPE, Payloads.UploadResult.CODEC);
 		toClient.register(Payloads.BoardView.TYPE, Payloads.BoardView.CODEC);
 		toClient.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);
+		toClient.register(Payloads.OpenKeyboard.TYPE, Payloads.OpenKeyboard.CODEC);
 		toClient.register(Payloads.DisplayPatch.TYPE, Payloads.DisplayPatch.CODEC);
 		var toServer = PayloadTypeRegistry.serverboundPlay();
+		toServer.register(Payloads.Typed.TYPE, Payloads.Typed.CODEC);
 		toServer.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(Payloads.LampColor.TYPE, (payload, context) -> {
 			ServerPlayer player = context.player();
@@ -49,6 +52,12 @@ public final class Network {
 		toServer.registerLarge(Payloads.Upload.TYPE, Payloads.Upload.CODEC, ChipFile.MAX_BYTES + 64);
 		toServer.register(Payloads.Edit.TYPE, Payloads.Edit.CODEC);
 
+		ServerPlayNetworking.registerGlobalReceiver(Payloads.Typed.TYPE, (payload, context) -> {
+			if (canUse(context.player(), payload.pos())
+					&& context.player().level().getBlockEntity(payload.pos()) instanceof KeyboardBlockEntity keyboard) {
+				keyboard.type(context.player(), payload.held(), payload.last());
+			}
+		});
 		ServerPlayNetworking.registerGlobalReceiver(Payloads.Upload.TYPE, (payload, context) -> {
 			ServerPlayer player = context.player();
 			if (!canUse(player, payload.pos()) || !player.level().getBlockState(payload.pos()).is(Content.DESIGN_TERMINAL)) {

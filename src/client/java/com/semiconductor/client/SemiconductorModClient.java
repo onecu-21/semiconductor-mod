@@ -40,6 +40,8 @@ public class SemiconductorModClient implements ClientModInitializer {
 				DisplayTextures.release(entity.getBlockPos());
 			}
 		});
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenKeyboard.TYPE,
+				(payload, context) -> context.client().gui.setScreen(new KeyboardScreen(payload.pos())));
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.BoardView.TYPE, (payload, context) -> {
 			if (context.client().gui.screen() instanceof BoardScreen screen && screen.pos().equals(payload.pos())) {
 				screen.update(payload);

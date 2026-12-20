@@ -1,0 +1,11 @@
+name = "player_hd"
+process = "3nm"
+package = "BGA256"
+clock = "clk"
+cycles = 15000
+
+[pins]
+clk = 1
+addr = "2..23"
+data = "24..31"
+screen = "32..72"

@@ -1,5 +1,5 @@
 name = "video"
-process = "28nm"
+process = "3nm"
 package = "BGA256"
 
 [rom]

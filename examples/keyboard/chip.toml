@@ -1,0 +1,9 @@
+name = "keyboard"
+process = "28nm"
+package = "BGA256"
+clock = "clk"
+
+[pins]
+clk = 1
+keys = "2..65"
+screen = "66..100"

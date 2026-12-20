@@ -67,7 +67,7 @@ public class CableBlock extends PipeBlock {
 
 	private static boolean joins(BlockState neighbor) {
 		Block block = neighbor.getBlock();
-		return block instanceof CableBlock || block instanceof DisplayBlock || block instanceof RgbLampBlock || neighbor.isSignalSource();
+		return block instanceof CableBlock || block instanceof DisplayBlock || block instanceof RgbLampBlock || block instanceof KeyboardBlock || neighbor.isSignalSource();
 	}
 
 	@Override

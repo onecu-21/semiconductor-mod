@@ -1,9 +1,12 @@
 package com.semiconductor.sim;
 
+import java.lang.classfile.Label;
+import java.lang.constant.ConstantDescs;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Cycle-based simulator of a word-level netlist with a single clock. Cells are
@@ -17,6 +20,32 @@ public final class Circuit {
 
 	private interface Node {
 		void eval(long[] v);
+
+		Jit.Unit unit();
+	}
+
+	private static Node node(Consumer<long[]> eval, int bytes, Consumer<Jit.Emitter> code) {
+		Jit.Unit unit = new Jit.Unit(bytes, code);
+		return new Node() {
+			@Override
+			public void eval(long[] v) {
+				eval.accept(v);
+			}
+
+			@Override
+			public Jit.Unit unit() {
+				return unit;
+			}
+		};
+	}
+
+	/** A rough upper bound of the bytecode that reading the signals takes. */
+	private static int size(List<Signal> signals) {
+		int size = 64;
+		for (Signal signal : signals) {
+			size += 32 + 24 * signal.runs();
+		}
+		return size;
 	}
 
 	private static final class Ff {
@@ -48,9 +77,12 @@ public final class Circuit {
 	private final Ff[] ffs;
 	private final long[] next;
 	private final Memory[] memories;
+	private final List<byte[]> roms;
 	private final int[] inputSlots;
 	private final Signal[] outputs;
 	private final int depth;
+	private Jit.Kernel kernel;
+	private Object[] refs;
 
 	private Circuit(Builder b) {
 		values = b.values;
@@ -58,6 +90,7 @@ public final class Circuit {
 		ffs = b.ffs.toArray(Ff[]::new);
 		next = new long[ffs.length];
 		memories = b.memories.toArray(Memory[]::new);
+		roms = b.roms;
 		inputSlots = b.inputSlots;
 		outputs = b.outputs;
 		depth = b.depth;
@@ -78,6 +111,10 @@ public final class Circuit {
 
 	/** Propagates the inputs and register values through the logic. */
 	public void settle() {
+		if (kernel != null) {
+			kernel.settle(values, refs);
+			return;
+		}
 		for (Node node : nodes) {
 			node.eval(values);
 		}
@@ -86,6 +123,11 @@ public final class Circuit {
 	/** One rising clock edge. The logic must be settled; it is settled again afterwards. */
 	public void clock() {
 		long[] v = values;
+		if (kernel != null) {
+			kernel.clock(v, next, refs);
+			kernel.settle(v, refs);
+			return;
+		}
 		for (int i = 0; i < ffs.length; i++) {
 			Ff ff = ffs[i];
 			long state = v[ff.stateSlot];
@@ -117,6 +159,108 @@ public final class Circuit {
 			v[ffs[i].stateSlot] = next[i];
 		}
 		settle();
+	}
+
+	/**
+	 * Compiles the logic to JVM code, which runs many times faster than the
+	 * interpreter. Worth it for a circuit that is going to run, not for one
+	 * that is only being measured.
+	 */
+	public Circuit jit() {
+		if (kernel != null) {
+			return this;
+		}
+		List<Jit.Unit> logic = new ArrayList<>();
+		for (Node node : nodes) {
+			logic.add(node.unit());
+		}
+		List<Jit.Unit> edge = new ArrayList<>();
+		for (int i = 0; i < ffs.length; i++) {
+			edge.add(edge(ffs[i], i));
+		}
+		for (int i = 0; i < memories.length; i++) {
+			for (int port = 0; port < memories[i].writeEnable.length; port++) {
+				edge.add(write(memories[i], port, i));
+			}
+		}
+		for (int i = 0; i < ffs.length; i++) {
+			int index = i;
+			int slot = ffs[i].stateSlot;
+			edge.add(new Jit.Unit(32, e -> e.code.aload(0).loadConstant(slot).aload(1).loadConstant(index).laload().lastore()));
+		}
+		kernel = Jit.compile(logic, edge);
+		refs = refArrays();
+		return this;
+	}
+
+	public boolean compiled() {
+		return kernel != null;
+	}
+
+	/** {@code next[i]} is what the flip-flop takes on this edge. */
+	private static Jit.Unit edge(Ff ff, int i) {
+		List<Signal> reads = new ArrayList<>();
+		reads.add(ff.d);
+		for (Signal signal : new Signal[] {ff.enable, ff.syncReset, ff.asyncReset}) {
+			if (signal != null) {
+				reads.add(signal);
+			}
+		}
+		return new Jit.Unit(size(reads) + 64, e -> {
+			Label end = e.code.newLabel();
+			e.code.aload(1).loadConstant(i);
+			if (ff.asyncReset != null) {
+				Label no = e.code.newLabel();
+				e.read(ff.asyncReset);
+				e.code.ldc(ff.asyncOn).lcmp().ifne(no).ldc(ff.asyncValue).goto_(end).labelBinding(no);
+			}
+			if (ff.syncReset != null) {
+				Label no = e.code.newLabel();
+				e.read(ff.syncReset);
+				e.code.ldc(ff.syncOn).lcmp().ifne(no);
+				if (ff.enable != null && ff.enableGatesReset) {
+					e.read(ff.enable);
+					e.code.ldc(ff.enableOn).lcmp().ifne(no);
+				}
+				e.code.ldc(ff.syncValue).goto_(end).labelBinding(no);
+			}
+			if (ff.enable != null) {
+				Label no = e.code.newLabel();
+				e.read(ff.enable);
+				e.code.ldc(ff.enableOn).lcmp().ifne(no);
+				e.read(ff.d);
+				e.code.goto_(end).labelBinding(no);
+				e.copy(ff.stateSlot);
+			} else {
+				e.read(ff.d);
+			}
+			e.code.labelBinding(end).lastore();
+		});
+	}
+
+	private static Jit.Unit write(Memory m, int port, int ref) {
+		Signal enable = m.writeEnable[port];
+		Signal address = m.writeAddress[port];
+		Signal data = m.writeData[port];
+		return new Jit.Unit(size(List.of(enable, address, data)), e -> {
+			e.ref(ref, ConstantDescs.CD_long.arrayType());
+			e.code.ldc(m.offset);
+			e.read(enable);
+			e.read(address);
+			e.read(data);
+			e.call("write", ConstantDescs.CD_void, ConstantDescs.CD_long.arrayType(), ConstantDescs.CD_long, ConstantDescs.CD_long,
+					ConstantDescs.CD_long, ConstantDescs.CD_long);
+		});
+	}
+
+	/** Memory words first, then the ROMs, matching the indices used in the code. */
+	private Object[] refArrays() {
+		List<Object> arrays = new ArrayList<>();
+		for (Memory m : memories) {
+			arrays.add(m.words);
+		}
+		arrays.addAll(roms);
+		return arrays.toArray();
 	}
 
 	/** Runs up to {@code cycles} edges, stopping early at the deadline. */
@@ -190,6 +334,9 @@ public final class Circuit {
 		long[] values;
 		final List<Ff> ffs = new ArrayList<>();
 		final List<Memory> memories = new ArrayList<>();
+		final List<byte[]> roms = new ArrayList<>();
+		/** All memories of the netlist, known before the code is written. */
+		int memoryCount;
 		final List<Node> order = new ArrayList<>();
 		/** Unordered combinational nodes with the slots they write and read. */
 		final List<Node> comb = new ArrayList<>();
@@ -236,6 +383,7 @@ public final class Circuit {
 			}
 
 			// 2. Build the nodes.
+			memoryCount = (int) netlist.cells().stream().filter(c -> c.type().equals("$mem_v2")).count();
 			long memoryBits = 0;
 			for (int i = 0; i < netlist.cells().size(); i++) {
 				Netlist.Cell cell = netlist.cells().get(i);
@@ -252,7 +400,9 @@ public final class Circuit {
 					flipFlop(cell, outSlots.get(i));
 				} else {
 					Gates.Gate gate = Gates.build(cell, this::signal, outSlots.get(i)[0]);
-					add(v -> gate.eval(v), outSlots.get(i)[0], gate.reads(), gate.delay());
+					int output = outSlots.get(i)[0];
+					add(node(gate::eval, size(gate.reads()) + 96,
+							e -> e.store(output, gate.mask(), () -> gate.code().emit(e))), output, gate.reads(), gate.delay());
 				}
 			}
 			List<Signal> out = new ArrayList<>();
@@ -372,8 +522,15 @@ public final class Circuit {
 				// Q follows an asynchronous reset at once, so it is a logic node.
 				ff.stateSlot = slots++;
 				int output = out[0];
-				add(v -> v[output] = ff.asyncReset.read(v) == ff.asyncOn ? ff.asyncValue : v[ff.stateSlot],
-						output, List.of(ff.asyncReset), 1);
+				add(node(v -> v[output] = ff.asyncReset.read(v) == ff.asyncOn ? ff.asyncValue : v[ff.stateSlot],
+						size(List.of(ff.asyncReset)) + 64, e -> e.store(output, -1L, () -> {
+							Label no = e.code.newLabel();
+							Label end = e.code.newLabel();
+							e.read(ff.asyncReset);
+							e.code.ldc(ff.asyncOn).lcmp().ifne(no).ldc(ff.asyncValue).goto_(end).labelBinding(no);
+							e.copy(ff.stateSlot);
+							e.code.labelBinding(end);
+						})), output, List.of(ff.asyncReset), 1);
 			} else {
 				ff.stateSlot = out[0];
 			}
@@ -408,10 +565,17 @@ public final class Circuit {
 			for (int p = 0; p < readPorts; p++) {
 				Signal address = signal(cell.pin("RD_ADDR"), p * abits, abits);
 				int output = out[p];
-				add(v -> {
+				// This memory is appended below, so its index is the current count.
+				int ref = memories.size();
+				add(node(v -> {
 					long a = address.read(v) - m.offset;
 					v[output] = a >= 0 && a < m.words.length ? m.words[(int) a] : 0;
-				}, output, List.of(address), 4);
+				}, size(List.of(address)), e -> e.store(output, -1L, () -> {
+					e.ref(ref, ConstantDescs.CD_long.arrayType());
+					e.read(address);
+					e.code.ldc(m.offset).lsub();
+					e.call("load", ConstantDescs.CD_long, ConstantDescs.CD_long.arrayType(), ConstantDescs.CD_long);
+				})), output, List.of(address), 4);
 			}
 			m.writeEnable = new Signal[writePorts];
 			m.writeAddress = new Signal[writePorts];
@@ -434,10 +598,17 @@ public final class Circuit {
 			}
 			Signal at = signal(address, 0, address.length);
 			int output = out[0];
-			add(v -> {
+			int rom = roms.size();
+			roms.add(data);
+			add(node(v -> {
 				long a = at.read(v);
 				v[output] = a >= 0 && a < data.length ? data[(int) a] & 0xFF : 0;
-			}, output, List.of(at), 4);
+			}, size(List.of(at)), e -> e.store(output, -1L, () -> {
+				// ROMs come after all the memories in the array list.
+				e.ref(memoryCount + rom, ConstantDescs.CD_byte.arrayType());
+				e.read(at);
+				e.call("load", ConstantDescs.CD_long, ConstantDescs.CD_byte.arrayType(), ConstantDescs.CD_long);
+			})), output, List.of(at), 4);
 		}
 
 		/** Topological order of the combinational nodes (Kahn). */

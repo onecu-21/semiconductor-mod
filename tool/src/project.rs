@@ -30,6 +30,8 @@ struct Config {
     sources: Option<Vec<String>>,
     pins: BTreeMap<String, toml::Value>,
     rom: Option<Rom>,
+    /// Run at exactly this many cycles per tick, if the chip is that fast.
+    cycles: Option<u32>,
 }
 
 /// A chip that is only a table of bytes: no Verilog, pins `addr` and `data`.
@@ -59,6 +61,8 @@ struct Manifest<'a> {
     package: &'a str,
     clock: Option<&'a str>,
     pins: Vec<Pin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cycles: Option<u32>,
 }
 
 fn identifier(s: &str) -> bool {
@@ -205,6 +209,7 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         package: &config.package,
         clock: config.clock.as_deref(),
         pins: map_pins(&config, ports, limit)?,
+        cycles: config.cycles,
     };
     // Only the top module is simulated; drop the rest to keep the file small.
     let trimmed = serde_json::json!({ "modules": { top.as_str(): module } });
@@ -253,6 +258,7 @@ fn build_rom(dir: &Path, output: Option<PathBuf>, config: &Config, rom: &Rom, to
         package: &config.package,
         clock: None,
         pins: map_pins(config, ports_map, limit)?,
+        cycles: config.cycles,
     };
     let netlist = serde_json::json!({ "modules": { config.name.as_str(): {
         "ports": ports,

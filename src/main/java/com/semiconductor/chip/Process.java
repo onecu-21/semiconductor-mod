@@ -7,7 +7,7 @@ public enum Process {
 	NM65("65nm", 2.5, 70_000, 6, 10_000),
 	NM28("28nm", 1.0, 160_000, 12, 10_000),
 	NM7("7nm", 0.25, 400_000, 40, 10_000),
-	NM3("3nm", 0.12, 4_000_000, 100, 100_000);
+	NM3("3nm", 0.12, 4_000_000, 100, 1_000_000);
 
 	public final String id;
 	/** Square micrometres per gate. */

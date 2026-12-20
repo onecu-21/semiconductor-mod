@@ -21,6 +21,8 @@ import com.semiconductor.net.Network;
 import com.semiconductor.world.Content;
 import com.semiconductor.world.DisplayBlock;
 import com.semiconductor.world.DisplayBlockEntity;
+import com.semiconductor.world.KeyboardBlockEntity;
+import com.semiconductor.world.Keys;
 import com.semiconductor.world.RgbLampBlock;
 import com.semiconductor.world.RgbLampBlockEntity;
 import com.semiconductor.world.WorkbenchBlockEntity;
@@ -210,6 +212,40 @@ public class ServerTests {
 		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
 		helper.startSequence()
 				.thenWaitUntil(() -> helper.assertTrue(screen.pixel(63, 62) == 0x3F3E07 && screen.pixel(1, 0) == 0x010007, "not drawn 1:1"))
+				.thenSucceed();
+	}
+
+	@GameTest
+	public void chipReadsTheKeyboard(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "keys");
+		// One keyboard on a cable beside the workbench.
+		helper.setBlock(BENCH.west(), Content.CABLE);
+		helper.setBlock(BENCH.west(2), Content.KEYBOARD);
+		int west = Direction.WEST.get3DDataValue();
+		bench.act(player, BoardAction.CONNECT, west, pin(bench, "keys"), 0, BoardDesign.KEYS_WIDTH);
+		bench.act(player, BoardAction.CONNECT, Direction.NORTH.get3DDataValue(), pin(bench, "key"), 0, BoardDesign.KEY_WIDTH);
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "arrows"), 0, 4);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(bench.powered(), "board did not start");
+		KeyboardBlockEntity keyboard = helper.getBlockEntity(BENCH.west(2), KeyboardBlockEntity.class);
+		var at = helper.absolutePos(BENCH.west(2));
+		player.snapTo(at.getX() + 0.5, at.getY() + 1, at.getZ() + 0.5);
+		keyboard.type(player, 1L << Keys.UP | 1L << Keys.RIGHT, Keys.UP);
+		helper.assertTrue(keyboard.keys() == (1L << Keys.UP | 1L << Keys.RIGHT), "keys not held");
+		helper.assertTrue(keyboard.key() == (0x100 | 0x80), "wrong character " + keyboard.key());
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(bench.signal(Direction.EAST) == 0b1001, "chip does not see the arrows"))
+				.thenExecute(() -> keyboard.type(player, 0, -1))
+				.thenWaitUntil(() -> helper.assertTrue(bench.signal(Direction.EAST) == 0, "keys stick"))
+				.thenExecute(() -> {
+					keyboard.type(player, 1L << Keys.UP, Keys.UP);
+					// Walking away lets go of the keys.
+					player.snapTo(at.getX() + 100, at.getY(), at.getZ());
+					helper.assertTrue(keyboard.keys() >= 0, "unreachable");
+				})
+				.thenIdle(3)
+				.thenExecute(() -> helper.assertTrue(keyboard.keys() == 0, "keys held by an absent player"))
 				.thenSucceed();
 	}
 

@@ -45,6 +45,14 @@ jobs:
           chipc=tool/target/${{ matrix.target }}/release/chipc
           $chipc build examples/counter
           for dir in src/test/verilog/*/; do $chipc build "$dir" -o out.chip; done
+      # Installs the latest published release, checksum and all.
+      - name: install.cmd
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "CHIPC_DIR=%RUNNER_TEMP%\chipc"
+          call install.cmd || exit /b 1
+          if not exist "%RUNNER_TEMP%\chipc\chipc.exe" exit /b 1
       - name: package
         shell: bash
         run: |

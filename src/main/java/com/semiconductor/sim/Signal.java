@@ -55,6 +55,26 @@ final class Signal {
 		}
 	}
 
+	int runs() {
+		return slot.length;
+	}
+
+	long constant() {
+		return constant;
+	}
+
+	int from(int run) {
+		return from[run];
+	}
+
+	int to(int run) {
+		return to[run];
+	}
+
+	long runMask(int run) {
+		return mask[run];
+	}
+
 	static long mask(int width) {
 		return width >= 64 ? -1L : (1L << width) - 1;
 	}

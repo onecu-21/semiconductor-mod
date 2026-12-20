@@ -10,19 +10,39 @@ behaves, how big it is, how fast it runs and what it costs.
 
 ## Install
 
-**Mod:** put `semiconductor-<version>.jar` from
-[Releases](https://github.com/onecu-21/semiconductor-mod/releases) and Fabric API
-into your `mods` folder (server and client).
+**Mod** (players, and the server if there is one):
+
+1. Run Minecraft 26.4.1 once from the official launcher.
+2. Install Fabric for 26.4.1 with the [Fabric installer](https://fabricmc.net/use/installer/).
+3. Put [Fabric API](https://modrinth.com/mod/fabric-api) and `semiconductor-<version>.jar` from
+   [Releases](https://github.com/onecu-21/semiconductor-mod/releases) into your `mods` folder.
+
+| OS | Fabric installer | `mods` |
+| --- | --- | --- |
+| Windows | `.exe` | `%APPDATA%\.minecraft\mods` |
+| macOS | `.jar` (needs Java) | `~/Library/Application Support/minecraft/mods` |
+| Linux | `java -jar fabric-installer-*.jar` | `~/.minecraft/mods` |
 
 **Build tool** (only needed by whoever designs chips). `chipc` is a single
 executable with Yosys built in; no Node.js, Python or Yosys install is needed.
 
 ```sh
-# Linux, macOS
+# Linux (x86_64, ARM64), macOS (Apple Silicon)
 curl -fsSL https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/install.sh | sh
 ```
 
-On Windows, download `chipc-x86_64-pc-windows-msvc.zip` from Releases.
+```bat
+rem Windows (cmd)
+curl -fsSLo install.cmd https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/install.cmd && install.cmd
+```
+
+In PowerShell write `curl.exe` instead of `curl`, and start the script with `.\install.cmd`.
+
+```sh
+# Intel Mac (build from source; needs Rust)
+git clone https://github.com/onecu-21/semiconductor-mod
+cd semiconductor-mod && cargo install --path tool
+```
 
 ## From Verilog to redstone
 
@@ -91,6 +111,26 @@ is the redstone signal it receives (0–15); no chip is needed.
 | RGB Lamp | red dye (middle) / green dye, redstone lamp, blue dye |
 | Cable (6) | three copper ingots in a row |
 
+## Keyboard
+
+Right-click a keyboard to type on it (Esc stops). Put it next to a workbench
+face, or on a cable there, and drag an input pin to that face:
+
+```verilog
+input [63:0] keys    // one bit per key: 0..25 A..Z, 26..35 digits, 36 space,
+                     // 37 enter, 38 backspace, 39 up, 40 down, 41 left, 42 right,
+                     // 43 shift, 44 ctrl, 45 tab, 46 comma, 47 period, 48 minus
+input [8:0]  key     // {down, character} of the latest key; arrows are 0x80..0x83
+```
+
+See [examples/keyboard](examples/keyboard). Craft it from three stone buttons
+over iron, redstone, iron.
+
+## Speed
+
+A running board is compiled to JVM code, which is many times faster than
+interpreting it.
+
 ## ROM chips
 
 A chip can be nothing but a table of bytes, up to 8 MiB, with no Verilog:
@@ -109,7 +149,7 @@ data = "21..28"
 ```
 
 Wire `addr` and `data` to another chip on the board. See
-[examples/video](examples/video), a player for run-length coded video.
+[examples/video](examples/video), a player for run-length coded video, in black and white or in 256×192 with eight shades.
 
 ## chip.toml
 
@@ -146,7 +186,10 @@ per game tick is `speed × package factor ÷ logic depth`, at most 10,000
 | 7nm | 0.25 | 400,000 | 40 |
 | 3nm | 0.12 | 4,000,000 | 100 |
 
-3nm is the only node that runs past 10,000 cycles per tick, up to 100,000 (2 MHz). The 40 ms budget below still applies.
+Add `cycles = 30000` to chip.toml to run at exactly that many cycles per tick
+(if the chip is that fast), for chips that keep time by counting.
+
+3nm is the only node that runs past 10,000 cycles per tick, up to 1,000,000 (20 MHz). The 40 ms budget below still applies.
 
 | Package | Pins | Redstone | Speed factor |
 | --- | --- | --- | --- |

@@ -103,6 +103,9 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		int depth = Math.max(1, circuit.depth());
 		int area = (int) Math.min(Integer.MAX_VALUE, Math.round(gates * process.gateArea));
 		int cycles = (int) Math.max(1, Math.min(process.maxCycles, (long) process.speed * chipPackage.speed / 100 / depth));
+		if (manifest.has("cycles")) {
+			cycles = Math.max(1, Math.min(cycles, manifest.get("cycles").getAsInt()));
+		}
 		int cost = (int) Math.min(Integer.MAX_VALUE, chipPackage.cost + (gates * process.cost + 999) / 1000);
 		ChipSpec spec = new ChipSpec(hash, name, process.id, chipPackage.id, pins, netlist.cells().size(), area, cycles, cost);
 		return new ChipFile(spec, netlist);

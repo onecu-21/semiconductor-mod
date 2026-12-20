@@ -58,6 +58,33 @@ public final class Payloads {
 		}
 	}
 
+	/** Server to client: start typing on this keyboard. */
+	public record OpenKeyboard(BlockPos pos) implements CustomPacketPayload {
+		public static final Type<OpenKeyboard> TYPE = of("open_keyboard");
+		public static final StreamCodec<RegistryFriendlyByteBuf, OpenKeyboard> CODEC = StreamCodec.of(
+				(b, p) -> b.writeBlockPos(p.pos), b -> new OpenKeyboard(b.readBlockPos()));
+
+		@Override
+		public Type<OpenKeyboard> type() {
+			return TYPE;
+		}
+	}
+
+	/** Client to server: the keys that are down, and the latest one. */
+	public record Typed(BlockPos pos, long held, int last) implements CustomPacketPayload {
+		public static final Type<Typed> TYPE = of("typed");
+		public static final StreamCodec<RegistryFriendlyByteBuf, Typed> CODEC = StreamCodec.of((b, p) -> {
+			b.writeBlockPos(p.pos);
+			b.writeLong(p.held);
+			b.writeVarInt(p.last);
+		}, b -> new Typed(b.readBlockPos(), b.readLong(), b.readVarInt()));
+
+		@Override
+		public Type<Typed> type() {
+			return TYPE;
+		}
+	}
+
 	public record LampColor(BlockPos pos, int color) implements CustomPacketPayload {
 		public static final Type<LampColor> TYPE = of("lamp_color");
 		public static final StreamCodec<RegistryFriendlyByteBuf, LampColor> CODEC = StreamCodec.of((b, p) -> {

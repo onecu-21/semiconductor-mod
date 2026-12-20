@@ -40,5 +40,7 @@
   "message.semiconductor.panel_first": "First corner picked. Right-click the opposite corner.",
   "message.semiconductor.panel_made": "%s×%s screen",
   "message.semiconductor.panel_split": "Screen split apart",
-  "message.semiconductor.panel_bad": "Pick two corners of one flat rectangle of displays facing the same way (up to %s×%1$s)"
+  "message.semiconductor.panel_bad": "Pick two corners of one flat rectangle of displays facing the same way (up to %s×%1$s)",
+  "block.semiconductor.keyboard": "Keyboard",
+  "screen.semiconductor.typing": "Typing on the keyboard — Esc to stop"
 }

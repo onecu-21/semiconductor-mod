@@ -7,3 +7,5 @@
 # These are Windows script files and should use crlf
 *.bat           text eol=crlf
 
+# cmd.exe needs CRLF, also when the file is downloaded on its own.
+install.cmd -text

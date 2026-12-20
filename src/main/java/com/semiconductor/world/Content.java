@@ -39,6 +39,12 @@ public final class Content {
 	public static final Block CABLE = block("cable", CableBlock::new);
 	public static final Item CABLE_ITEM = blockItem("cable", CABLE);
 
+	public static final Block KEYBOARD = block("keyboard", KeyboardBlock::new);
+	public static final Item KEYBOARD_ITEM = blockItem("keyboard", KEYBOARD);
+	public static final BlockEntityType<KeyboardBlockEntity> KEYBOARD_ENTITY = Registry.register(
+			BuiltInRegistries.BLOCK_ENTITY_TYPE, SemiconductorMod.id("keyboard"),
+			new BlockEntityType<>(KeyboardBlockEntity::new, Set.of(KEYBOARD)));
+
 	public static final Item DISPLAY_ITEM = blockItem("display", DISPLAY);
 	public static final Item RGB_LAMP_ITEM = blockItem("rgb_lamp", RGB_LAMP);
 	public static final Item DESIGN_TERMINAL_ITEM = blockItem("design_terminal", DESIGN_TERMINAL);
@@ -85,6 +91,7 @@ public final class Content {
 			output.accept(DISPLAY_ITEM);
 			output.accept(RGB_LAMP_ITEM);
 			output.accept(CABLE_ITEM);
+			output.accept(KEYBOARD_ITEM);
 		});
 	}
 }

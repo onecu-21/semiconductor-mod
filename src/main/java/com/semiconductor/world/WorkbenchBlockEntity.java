@@ -66,7 +66,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			case UNPIN -> design = design.withoutPin(pin(a));
 			case CONNECT -> {
 				ChipSpec.Pin pin = design.pin(pin(b)).orElse(null);
-				if (a >= 0 && a < BoardDesign.SIDES && pin != null && !pin.clock() && (d == 1 || d == 4 || BoardDesign.isDisplay(d) && !pin.input()) && c >= 0 && c + d <= pin.width()) {
+				if (a >= 0 && a < BoardDesign.SIDES && pin != null && !pin.clock() && (d == 1 || d == 4 || BoardDesign.isDisplay(d) && !pin.input() || BoardDesign.isKeyboard(d) && pin.input()) && c >= 0 && c + d <= pin.width()) {
 					design = design.withConnector(a, new BoardDesign.Connector(a, pin(b), c, d));
 				}
 			}
@@ -199,6 +199,10 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		for (int i = 0; i < inputs.length; i++) {
 			BoardDesign.Connector connector = board.inputs().get(i);
 			Direction side = Direction.from3DDataValue(connector.side());
+			if (BoardDesign.isKeyboard(connector.width())) {
+				inputs[i] = typed(worldPosition.relative(side), connector.width());
+				continue;
+			}
 			int signal = level.getSignal(worldPosition.relative(side), side);
 			inputs[i] = connector.width() == 1 ? (signal > 0 ? 1 : 0) : signal;
 		}
@@ -237,6 +241,31 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			found.add(display.screen());
 		}
 		return found;
+	}
+
+	/** What the keyboards at the position, or on the cable there, are sending. */
+	private long typed(BlockPos pos, int width) {
+		Set<KeyboardBlockEntity> found = new LinkedHashSet<>();
+		if (level.getBlockState(pos).getBlock() instanceof CableBlock) {
+			for (BlockPos cable : CableBlock.network(level, pos)) {
+				for (Direction direction : Direction.values()) {
+					if (level.getBlockEntity(cable.relative(direction)) instanceof KeyboardBlockEntity keyboard) {
+						found.add(keyboard);
+					}
+				}
+			}
+		} else if (level.getBlockEntity(pos) instanceof KeyboardBlockEntity keyboard) {
+			found.add(keyboard);
+		}
+		long value = 0;
+		for (KeyboardBlockEntity keyboard : found) {
+			if (width == BoardDesign.KEYS_WIDTH) {
+				value |= keyboard.keys();
+			} else if (value == 0) {
+				value = keyboard.key();
+			}
+		}
+		return value;
 	}
 
 	private void emit(int[] next) {

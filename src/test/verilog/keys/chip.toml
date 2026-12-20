@@ -1,0 +1,10 @@
+name = "keys"
+process = "28nm"
+package = "BGA256"
+
+[pins]
+keys = "1..64"
+key = "65..73"
+arrows = "80..83"
+down = "84"
+letter = "85..88"

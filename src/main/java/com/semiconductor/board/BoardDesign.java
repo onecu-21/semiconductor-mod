@@ -24,6 +24,15 @@ public record BoardDesign(List<Placed> chips, List<Wire> wires, List<Connector> 
 	/** Like {@link #DISPLAY_WIDTH} with 8-bit coordinates, for panels up to 256 pixels. */
 	public static final int WIDE_DISPLAY_WIDTH = 41;
 
+	/** An input this wide reads a keyboard: {down, character} of the latest key. */
+	public static final int KEY_WIDTH = 9;
+	/** An input this wide reads a keyboard: one bit for every key. */
+	public static final int KEYS_WIDTH = 64;
+
+	public static boolean isKeyboard(int width) {
+		return width == KEY_WIDTH || width == KEYS_WIDTH;
+	}
+
 	public static boolean isDisplay(int width) {
 		return width == DISPLAY_WIDTH || width == WIDE_DISPLAY_WIDTH;
 	}
@@ -59,7 +68,7 @@ public record BoardDesign(List<Placed> chips, List<Wire> wires, List<Connector> 
 				Codec.intRange(0, SIDES - 1).fieldOf("side").forGetter(Connector::side),
 				PinRef.CODEC.fieldOf("pin").forGetter(Connector::pin),
 				Codec.intRange(0, 63).fieldOf("bit").forGetter(Connector::bit),
-				Codec.intRange(1, WIDE_DISPLAY_WIDTH).fieldOf("width").forGetter(Connector::width)
+				Codec.intRange(1, KEYS_WIDTH).fieldOf("width").forGetter(Connector::width)
 		).apply(i, Connector::new));
 	}
 

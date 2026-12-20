@@ -9,18 +9,39 @@ Yosys가 코드를 합성하고, 그 넷리스트가 칩의 동작·크기·속�
 
 ## 설치
 
-**모드:** [Releases](https://github.com/onecu-21/semiconductor-mod/releases)의
-`semiconductor-<버전>.jar`와 Fabric API를 `mods` 폴더에 넣습니다(서버와 클라이언트 모두).
+**모드** (플레이어, 서버가 있으면 서버에도):
 
-**빌드 도구**(칩을 설계하는 사람만 필요). `chipc`는 Yosys가 들어 있는 단일 실행 파일이라
-Node.js, Python, Yosys를 따로 설치할 필요가 없습니다.
+1. 공식 런처로 마인크래프트 26.4.1을 한 번 실행합니다.
+2. [Fabric 설치 프로그램](https://fabricmc.net/use/installer/)으로 26.4.1용 Fabric을 설치합니다.
+3. [Fabric API](https://modrinth.com/mod/fabric-api)와
+   [Releases](https://github.com/onecu-21/semiconductor-mod/releases)의 `semiconductor-<버전>.jar`를 `mods` 폴더에 넣습니다.
+
+| OS | Fabric 설치 프로그램 | `mods` |
+| --- | --- | --- |
+| Windows | `.exe` | `%APPDATA%\.minecraft\mods` |
+| macOS | `.jar` (Java 필요) | `~/Library/Application Support/minecraft/mods` |
+| Linux | `java -jar fabric-installer-*.jar` | `~/.minecraft/mods` |
+
+**빌드 도구** (칩을 설계하는 사람만 필요). `chipc`는 Yosys가 들어 있는 실행 파일 하나라서
+Node.js, Python, Yosys를 따로 설치하지 않아도 됩니다.
 
 ```sh
-# Linux, macOS
+# Linux (x86_64, ARM64), macOS (Apple Silicon)
 curl -fsSL https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/install.sh | sh
 ```
 
-Windows는 Releases에서 `chipc-x86_64-pc-windows-msvc.zip`을 받으세요.
+```bat
+rem Windows (cmd)
+curl -fsSLo install.cmd https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/install.cmd && install.cmd
+```
+
+PowerShell에서는 `curl` 대신 `curl.exe`라고 쓰고, 스크립트는 `.\install.cmd`로 실행합니다.
+
+```sh
+# Intel Mac (소스에서 빌드. Rust 필요)
+git clone https://github.com/onecu-21/semiconductor-mod
+cd semiconductor-mod && cargo install --path tool
+```
 
 ## Verilog에서 레드스톤까지
 
@@ -82,6 +103,25 @@ output [40:0] screen   // {we, y[7:0], x[7:0], r[7:0], g[7:0], b[7:0]}
 | RGB 램프 | 빨강 염료(가운데) / 초록 염료, 레드스톤 조명, 파랑 염료 |
 | 전선 (6개) | 구리 주괴 3개 가로 |
 
+## 키보드
+
+키보드를 우클릭하면 입력할 수 있습니다(Esc로 끝). 작업대 면 옆이나 그 면의 전선에 놓고,
+입력 핀을 그 면에 끌어다 연결합니다.
+
+```verilog
+input [63:0] keys    // 키마다 1비트: 0..25 A..Z, 26..35 숫자, 36 스페이스, 37 엔터,
+                     // 38 백스페이스, 39 위, 40 아래, 41 왼쪽, 42 오른쪽,
+                     // 43 시프트, 44 컨트롤, 45 탭, 46 쉼표, 47 마침표, 48 빼기
+input [8:0]  key     // 마지막 키의 {눌림, 문자}. 방향키는 0x80..0x83
+```
+
+예제는 [examples/keyboard](examples/keyboard)에 있습니다. 돌 버튼 3개 아래에
+철, 레드스톤, 철을 놓아 만듭니다.
+
+## 속도
+
+전원을 켠 기판은 자바 바이트코드로 컴파일해 실행해서, 해석해서 돌리는 것보다 훨씬 빠릅니다.
+
 ## ROM 칩
 
 Verilog 없이 바이트 표만 담은 칩을 만들 수 있습니다(최대 8 MiB).
@@ -100,7 +140,7 @@ data = "21..28"
 ```
 
 기판에서 `addr`과 `data`를 다른 칩에 연결합니다. 압축한 영상을 재생하는
-예제가 [examples/video](examples/video)에 있습니다.
+예제(흑백, 256×192 회색 8단계)가 [examples/video](examples/video)에 있습니다.
 
 ## chip.toml
 
@@ -136,7 +176,10 @@ out = "10..13"           # 최하위 비트부터
 | 7nm | 0.25 | 400,000 | 40 |
 | 3nm | 0.12 | 4,000,000 | 100 |
 
-틱당 10,000사이클을 넘길 수 있는 공정은 3nm뿐이며, 최대 100,000(2 MHz)입니다. 아래의 40ms 제한은 그대로 적용됩니다.
+chip.toml에 `cycles = 30000`을 넣으면 (칩이 그만큼 빠를 때) 틱당 정확히 그 수만큼
+실행합니다. 사이클을 세어 시간을 재는 칩에 씁니다.
+
+틱당 10,000사이클을 넘길 수 있는 공정은 3nm뿐이며, 최대 1,000,000(20 MHz)입니다. 아래의 40ms 제한은 그대로 적용됩니다.
 
 | 패키지 | 핀 | 레드스톤 | 속도 계수 |
 | --- | --- | --- | --- |

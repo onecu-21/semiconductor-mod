@@ -69,7 +69,7 @@ public final class Drc {
 				if (!net.contains(c.pin()) || !design.pin(c.pin()).orElseThrow().input()) {
 					continue;
 				}
-				long mask = ((1L << c.width()) - 1) << c.bit();
+				long mask = (c.width() == 64 ? -1L : (1L << c.width()) - 1) << c.bit();
 				if ((bits & mask) != 0) {
 					problems.add(new Problem("multiple_drivers", name(design, c.pin()), true));
 				}
@@ -81,7 +81,8 @@ public final class Drc {
 		}
 		for (BoardDesign.Connector c : design.connectors()) {
 			ChipSpec.Pin pin = design.pin(c.pin()).orElse(null);
-			if (pin == null || c.bit() + c.width() > pin.width() || BoardDesign.isDisplay(c.width()) && pin.input()) {
+			if (pin == null || c.bit() + c.width() > pin.width() || BoardDesign.isDisplay(c.width()) && pin.input()
+					|| BoardDesign.isKeyboard(c.width()) && !pin.input()) {
 				problems.add(new Problem("bad_connector", pin == null ? "?" : name(design, c.pin()), true));
 			}
 		}

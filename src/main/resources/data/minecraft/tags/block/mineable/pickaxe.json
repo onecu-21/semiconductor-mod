@@ -5,6 +5,7 @@
     "semiconductor:pcb_workbench",
     "semiconductor:display",
     "semiconductor:rgb_lamp",
-    "semiconductor:cable"
+    "semiconductor:cable",
+    "semiconductor:keyboard"
   ]
 }
