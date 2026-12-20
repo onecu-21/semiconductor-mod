@@ -19,6 +19,7 @@ import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Network;
 import com.semiconductor.world.Content;
+import com.semiconductor.world.DisplayBlock;
 import com.semiconductor.world.DisplayBlockEntity;
 import com.semiconductor.world.RgbLampBlock;
 import com.semiconductor.world.RgbLampBlockEntity;
@@ -125,6 +126,91 @@ public class ServerTests {
 		entity.setColor(0xFF12_3456);
 		helper.assertTrue(entity.color() == 0x123456, "color not stored");
 		helper.succeed();
+	}
+
+	@GameTest
+	public void cableCarriesTheSignal(GameTestHelper helper) {
+		BlockPos start = BENCH;
+		for (int i = 0; i < 3; i++) {
+			helper.setBlock(start.east(i), Content.CABLE);
+		}
+		BlockPos source = start.west();
+		BlockPos lamp = start.east(3);
+		BlockPos dust = start.east(2).south();
+		helper.setBlock(dust.below(), Blocks.STONE);
+		helper.setBlock(dust, Blocks.REDSTONE_WIRE);
+		helper.setBlock(lamp, Content.RGB_LAMP);
+		helper.setBlock(source, Blocks.REDSTONE_BLOCK);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 15, "no full signal at the far end"))
+				.thenExecute(() -> helper.setBlock(source, Blocks.AIR))
+				// Dust fed by the cable must not keep the cable alive.
+				.thenWaitUntil(() -> helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 0, "the cable latched"))
+				.thenSucceed();
+	}
+
+	@GameTest
+	public void chipDrawsThroughACable(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "screen");
+		helper.setBlock(BENCH.east(), Content.CABLE);
+		helper.setBlock(BENCH.east(2), Content.CABLE);
+		helper.setBlock(BENCH.east(3), Content.DISPLAY);
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "screen"), 0, BoardDesign.DISPLAY_WIDTH);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		DisplayBlockEntity display = helper.getBlockEntity(BENCH.east(3), DisplayBlockEntity.class);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue((display.pixel(31, 31) >> 8 & 255) == 248, "picture not drawn"))
+				.thenSucceed();
+	}
+
+	@GameTest
+	public void displaysJoinIntoAPanel(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "screen");
+		// A 2 by 2 panel beside the workbench, facing north, so it reads from east to west.
+		BlockPos low = BENCH.east();
+		for (int x = 0; x < 2; x++) {
+			for (int y = 0; y < 2; y++) {
+				helper.setBlock(low.east(x).above(y), Content.DISPLAY);
+			}
+		}
+		DisplayBlock.select(player, helper.getLevel(), helper.absolutePos(low));
+		DisplayBlock.select(player, helper.getLevel(), helper.absolutePos(low.east().above()));
+		DisplayBlockEntity near = helper.getBlockEntity(low, DisplayBlockEntity.class);
+		DisplayBlockEntity topLeft = helper.getBlockEntity(low.east().above(), DisplayBlockEntity.class);
+		helper.assertTrue(near.cols() == 2 && near.rows() == 2 && near.col() == 1 && near.row() == 1, "not joined");
+		helper.assertTrue(near.screen() == topLeft, "wrong top left");
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "screen"), 0, BoardDesign.DISPLAY_WIDTH);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue((topLeft.pixel(63, 63) >> 8 & 255) == 248, "picture not drawn on the panel"))
+				.thenExecute(() -> {
+					helper.setBlock(low.east(), Blocks.AIR);
+					helper.assertTrue(near.cols() == 1 && topLeft.cols() == 1 && near.screen() == near, "panel survived a missing block");
+				})
+				.thenSucceed();
+	}
+
+	@GameTest
+	public void wideChipFillsAPanelPixelByPixel(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "wide");
+		BlockPos low = BENCH.east();
+		for (int x = 0; x < 2; x++) {
+			for (int y = 0; y < 2; y++) {
+				helper.setBlock(low.east(x).above(y), Content.DISPLAY);
+			}
+		}
+		DisplayBlock.select(player, helper.getLevel(), helper.absolutePos(low));
+		DisplayBlock.select(player, helper.getLevel(), helper.absolutePos(low.east().above()));
+		DisplayBlockEntity screen = helper.getBlockEntity(low, DisplayBlockEntity.class).screen();
+		helper.assertTrue(screen.width() == 64 && screen.height() == 64, "wrong resolution");
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "screen"), 0, BoardDesign.WIDE_DISPLAY_WIDTH);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(screen.pixel(63, 62) == 0x3F3E07 && screen.pixel(1, 0) == 0x010007, "not drawn 1:1"))
+				.thenSucceed();
 	}
 
 	@GameTest

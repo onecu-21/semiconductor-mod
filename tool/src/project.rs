@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Keep these in sync with the mod (chip/Process.java, chip/ChipPackage.java).
-const PROCESSES: &[&str] = &["180nm", "90nm", "65nm", "28nm", "7nm"];
+const PROCESSES: &[&str] = &["180nm", "90nm", "65nm", "28nm", "7nm", "3nm"];
 const PACKAGES: &[(&str, u32)] = &[("DIP8", 8), ("DIP40", 40), ("QFP64", 64), ("QFP144", 144), ("BGA256", 256)];
 /// Cell types the in-game simulator can run.
 const CELLS: &[&str] = &[
@@ -29,7 +29,17 @@ struct Config {
     clock: Option<String>,
     sources: Option<Vec<String>>,
     pins: BTreeMap<String, toml::Value>,
+    rom: Option<Rom>,
 }
+
+/// A chip that is only a table of bytes: no Verilog, pins `addr` and `data`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rom {
+    file: String,
+}
+
+const MAX_ROM_BYTES: usize = 1 << 23;
 
 #[derive(Serialize)]
 struct Pin {
@@ -162,6 +172,9 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         bail!("unknown package {}; choose one of {}", config.package, names.join(", "));
     };
 
+    if let Some(rom) = &config.rom {
+        return build_rom(dir, output, &config, rom, &toml_text, limit);
+    }
     let files = sources(dir, config.sources.as_deref())?;
     let work = tempfile::tempdir()?;
     for file in &files {
@@ -209,6 +222,58 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
     add("chip.toml", toml_text.as_bytes())?;
     for file in &files {
         add(file, &std::fs::read(dir.join(file))?)?;
+    }
+    zip.finish()?;
+    Ok(path)
+}
+
+fn build_rom(dir: &Path, output: Option<PathBuf>, config: &Config, rom: &Rom, toml_text: &str, limit: u32) -> Result<PathBuf> {
+    ensure!(config.clock.is_none() && config.sources.is_none(), "a ROM chip has no clock and no sources");
+    let data = std::fs::read(dir.join(&rom.file)).with_context(|| format!("cannot read {}", rom.file))?;
+    ensure!(!data.is_empty() && data.len() <= MAX_ROM_BYTES, "a ROM holds 1 byte to 8 MiB");
+    let needed = (usize::BITS - (data.len() - 1).leading_zeros()).max(1) as usize;
+    let width = match config.pins.get("addr") {
+        Some(value) => pin_numbers(value)?.len(),
+        None => bail!("a ROM chip needs the pins addr and data"),
+    };
+    ensure!((needed..=32).contains(&width), "addr needs {needed} to 32 pins for {} bytes", data.len());
+
+    let address: Vec<usize> = (2..2 + width).collect();
+    let out: Vec<usize> = (2 + width..10 + width).collect();
+    let ports = serde_json::json!({
+        "addr": { "direction": "input", "bits": address },
+        "data": { "direction": "output", "bits": out },
+    });
+    let ports_map = ports.as_object().context("bad ports")?;
+    let manifest = Manifest {
+        format: 1,
+        name: &config.name,
+        top: &config.name,
+        process: &config.process,
+        package: &config.package,
+        clock: None,
+        pins: map_pins(config, ports_map, limit)?,
+    };
+    let netlist = serde_json::json!({ "modules": { config.name.as_str(): {
+        "ports": ports,
+        "cells": { "rom": {
+            "type": "$rom",
+            "parameters": { "SIZE": data.len() },
+            "connections": { "ADDR": address, "Y": out },
+        } },
+    } } });
+
+    let path = output.unwrap_or_else(|| dir.join(format!("{}.chip", config.name)));
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, bytes) in [
+        ("manifest.json", serde_json::to_vec(&manifest)?),
+        ("netlist.json", serde_json::to_vec(&netlist)?),
+        ("chip.toml", toml_text.as_bytes().to_vec()),
+        ("rom.bin", data),
+    ] {
+        zip.start_file(name, options)?;
+        zip.write_all(&bytes)?;
     }
     zip.finish()?;
     Ok(path)

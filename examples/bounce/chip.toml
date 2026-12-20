@@ -1,0 +1,8 @@
+name = "bounce"
+process = "3nm"
+package = "BGA256"
+clock = "clk"
+
+[pins]
+clk = 1
+screen = "2..42"

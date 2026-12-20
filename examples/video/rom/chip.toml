@@ -1,0 +1,10 @@
+name = "video"
+process = "28nm"
+package = "BGA256"
+
+[rom]
+file = "video.bin"
+
+[pins]
+addr = "1..20"
+data = "21..28"

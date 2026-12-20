@@ -19,7 +19,7 @@ import com.semiconductor.board.BoardDesign;
  */
 final class Simulation {
 	/** CPU time one board may use per tick; it slows down rather than lag the game. */
-	private static final long BUDGET_NANOS = 20_000_000;
+	private static final long BUDGET_NANOS = 40_000_000;
 	private static final ExecutorService WORKERS = Executors.newFixedThreadPool(
 			Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() - 1)), task -> {
 				Thread thread = new Thread(task, "semiconductor-sim");
@@ -68,8 +68,10 @@ final class Simulation {
 		int[][] frames = new int[count][];
 		boolean drawing = false;
 		for (int i = 0; i < count; i++) {
-			if (board.outputs().get(i).width() == BoardDesign.DISPLAY_WIDTH) {
-				frames[i] = new int[DisplayBlockEntity.PIXELS];
+			int width = board.outputs().get(i).width();
+			if (BoardDesign.isDisplay(width)) {
+				int side = width == BoardDesign.DISPLAY_WIDTH ? DisplayBlockEntity.SIZE : DisplayBlockEntity.MAX_PIXELS;
+				frames[i] = new int[side * side];
 				Arrays.fill(frames[i], UNTOUCHED);
 				drawing = true;
 			}
@@ -79,10 +81,13 @@ final class Simulation {
 			for (int i = 0; i < count; i++) {
 				if (frames[i] != null) {
 					long value = circuit.output(i);
-					if ((value >>> 34 & 1) != 0) {
-						int x = (int) (value >>> 24) & 31;
-						int y = (int) (value >>> 29) & 31;
-						frames[i][y * DisplayBlockEntity.SIZE + x] = (int) value & 0xFFFFFF;
+					// {we, y, x, rgb}, with 5 or 8 bit coordinates.
+					int bits = frames[i].length == DisplayBlockEntity.PIXELS ? 5 : 8;
+					if ((value >>> 24 + 2 * bits & 1) != 0) {
+						int mask = (1 << bits) - 1;
+						int x = (int) (value >>> 24) & mask;
+						int y = (int) (value >>> 24 + bits) & mask;
+						frames[i][y << bits | x] = (int) value & 0xFFFFFF;
 					}
 				}
 			}

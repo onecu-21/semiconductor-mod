@@ -34,7 +34,7 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		Map<Integer, ChipFile> files = new HashMap<>();
 		Map<Integer, Integer> offsets = new HashMap<>();
 		int next = 2;
-		int cycles = ChipFile.MAX_CYCLES;
+		int cycles = Integer.MAX_VALUE;
 		for (BoardDesign.Placed placed : design.chips()) {
 			ChipFile file = library.apply(placed.spec());
 			// The item is not trusted: it has to describe the stored design.
@@ -129,7 +129,7 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			for (Netlist.Cell cell : file.netlist().cells()) {
 				Map<String, int[]> pins = new HashMap<>();
 				cell.pins().forEach((key, bits) -> pins.put(key, resolve(shift(bits, offset), driver)));
-				cells.add(new Netlist.Cell(placed.slot() + ":" + cell.name(), cell.type(), pins, cell.params()));
+				cells.add(new Netlist.Cell(placed.slot() + ":" + cell.name(), cell.type(), pins, cell.params(), cell.data()));
 			}
 			file.netlist().init().forEach((bit, value) -> init.put(bit + offset, value));
 		}

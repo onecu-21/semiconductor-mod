@@ -38,7 +38,7 @@ public class ChipItem extends Item {
 		}
 		lines.accept(Component.literal(spec.process() + " · " + spec.chipPackage()).withStyle(ChatFormatting.GRAY));
 		lines.accept(Component.translatable("tooltip.semiconductor.spec", spec.cells(), spec.area()).withStyle(ChatFormatting.GRAY));
-		lines.accept(Component.translatable("tooltip.semiconductor.clock", spec.cyclesPerTick(), spec.cyclesPerTick() * 100 / com.semiconductor.chip.ChipFile.MAX_CYCLES).withStyle(ChatFormatting.GRAY));
+		lines.accept(Component.translatable("tooltip.semiconductor.clock", spec.cyclesPerTick(), spec.cyclesPerTick() / 50).withStyle(ChatFormatting.GRAY));
 		for (ChipSpec.Pin pin : spec.pins()) {
 			String width = pin.width() > 1 ? "[" + (pin.width() - 1) + ":0]" : "";
 			lines.accept(Component.literal((pin.clock() ? "⏲ " : pin.input() ? "→ " : "← ") + pin.name() + width).withStyle(ChatFormatting.DARK_GRAY));

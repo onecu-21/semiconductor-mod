@@ -11,7 +11,8 @@ import java.util.Set;
  * thread may use a circuit at a time.
  */
 public final class Circuit {
-	private static final int MAX_MEMORY_BITS = 1 << 20;
+	private static final int MAX_MEMORY_BITS = 1 << 23;
+	public static final int MAX_ROM_BYTES = 1 << 23;
 	private static final Set<String> FLIP_FLOPS = Set.of("$dff", "$dffe", "$adff", "$adffe", "$sdff", "$sdffe", "$sdffce");
 
 	private interface Node {
@@ -245,6 +246,8 @@ public final class Circuit {
 						throw new SimException("memories are limited to " + MAX_MEMORY_BITS + " bits in total");
 					}
 					memory(cell, outSlots.get(i));
+				} else if (cell.type().equals("$rom")) {
+					rom(cell, outSlots.get(i));
 				} else if (FLIP_FLOPS.contains(cell.type())) {
 					flipFlop(cell, outSlots.get(i));
 				} else {
@@ -420,6 +423,21 @@ public final class Circuit {
 				m.writeData[p] = signal(cell.pin("WR_DATA"), p * width, width);
 			}
 			memories.add(m);
+		}
+
+		/** Read-only bytes; unlike a memory it has no state to save. */
+		private void rom(Netlist.Cell cell, int[] out) {
+			byte[] data = cell.data();
+			int[] address = cell.pin("ADDR");
+			if (data == null || data.length > MAX_ROM_BYTES || address.length > 32 || cell.pin("Y").length != 8) {
+				throw new SimException("unsupported ROM");
+			}
+			Signal at = signal(address, 0, address.length);
+			int output = out[0];
+			add(v -> {
+				long a = at.read(v);
+				v[output] = a >= 0 && a < data.length ? data[(int) a] & 0xFF : 0;
+			}, output, List.of(at), 4);
 		}
 
 		/** Topological order of the combinational nodes (Kahn). */

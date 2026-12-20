@@ -8,7 +8,10 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.core.WritableRegistry;
 
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientBlockEntityEvents;
+
 import com.semiconductor.net.Payloads;
+import com.semiconductor.world.DisplayBlockEntity;
 import com.semiconductor.world.Content;
 
 public class SemiconductorModClient implements ClientModInitializer {
@@ -25,6 +28,16 @@ public class SemiconductorModClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.UploadResult.TYPE, (payload, context) -> {
 			if (context.client().gui.screen() instanceof TerminalScreen screen) {
 				screen.result(payload.ok(), payload.message());
+			}
+		});
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.DisplayPatch.TYPE, (payload, context) -> {
+			if (context.client().level != null && context.client().level.getBlockEntity(payload.pos()) instanceof DisplayBlockEntity display) {
+				display.patch(payload.x(), payload.y(), payload.width(), payload.height(), payload.colors());
+			}
+		});
+		ClientBlockEntityEvents.BLOCK_ENTITY_UNLOAD.register((entity, level) -> {
+			if (entity instanceof DisplayBlockEntity) {
+				DisplayTextures.release(entity.getBlockPos());
 			}
 		});
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.BoardView.TYPE, (payload, context) -> {

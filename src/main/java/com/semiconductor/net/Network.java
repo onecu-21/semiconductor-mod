@@ -36,6 +36,7 @@ public final class Network {
 		toClient.register(Payloads.UploadResult.TYPE, Payloads.UploadResult.CODEC);
 		toClient.register(Payloads.BoardView.TYPE, Payloads.BoardView.CODEC);
 		toClient.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);
+		toClient.register(Payloads.DisplayPatch.TYPE, Payloads.DisplayPatch.CODEC);
 		var toServer = PayloadTypeRegistry.serverboundPlay();
 		toServer.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(Payloads.LampColor.TYPE, (payload, context) -> {

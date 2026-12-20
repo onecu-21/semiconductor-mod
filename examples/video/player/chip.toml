@@ -1,0 +1,10 @@
+name = "player"
+process = "28nm"
+package = "BGA256"
+clock = "clk"
+
+[pins]
+clk = 1
+addr = "2..21"
+data = "22..29"
+screen = "30..70"

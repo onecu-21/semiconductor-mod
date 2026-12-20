@@ -22,16 +22,16 @@ import com.semiconductor.sim.SimException;
  * from the netlist here, and the netlist must compile.
  */
 public record ChipFile(ChipSpec spec, Netlist netlist) {
-	public static final int MAX_BYTES = 1 << 20;
-	private static final int MAX_UNPACKED = 8 << 20;
-	public static final int MAX_CYCLES = 10_000;
+	public static final int MAX_BYTES = 1 << 23;
+	private static final int MAX_UNPACKED = 32 << 20;
 
 	public static ChipFile read(byte[] data) {
 		if (data.length > MAX_BYTES) {
-			throw new SimException("the file is larger than 1 MiB");
+			throw new SimException("the file is larger than 8 MiB");
 		}
 		String manifest = null;
 		String json = null;
+		byte[] rom = null;
 		int budget = MAX_UNPACKED;
 		try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
 			for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
@@ -42,6 +42,8 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 				}
 				if (entry.getName().equals("manifest.json")) {
 					manifest = new String(bytes, StandardCharsets.UTF_8);
+				} else if (entry.getName().equals("rom.bin")) {
+					rom = bytes;
 				} else if (entry.getName().equals("netlist.json")) {
 					json = new String(bytes, StandardCharsets.UTF_8);
 				}
@@ -53,7 +55,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 			throw new SimException("not a .chip file");
 		}
 		try {
-			return read(JsonParser.parseString(manifest).getAsJsonObject(), json, hash(data));
+			return read(JsonParser.parseString(manifest).getAsJsonObject(), json, rom, hash(data));
 		} catch (SimException e) {
 			throw e;
 		} catch (RuntimeException | StackOverflowError e) {
@@ -61,7 +63,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		}
 	}
 
-	private static ChipFile read(JsonObject manifest, String json, String hash) {
+	private static ChipFile read(JsonObject manifest, String json, byte[] rom, String hash) {
 		if (manifest.get("format").getAsInt() != 1) {
 			throw new SimException("unsupported .chip format; update the mod or chipc");
 		}
@@ -71,7 +73,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		}
 		Process process = Process.of(manifest.get("process").getAsString());
 		ChipPackage chipPackage = ChipPackage.of(manifest.get("package").getAsString());
-		Netlist netlist = Netlist.parse(json, manifest.get("top").getAsString());
+		Netlist netlist = Netlist.parse(json, manifest.get("top").getAsString()).withRom(rom);
 		String clock = manifest.has("clock") && !manifest.get("clock").isJsonNull() ? manifest.get("clock").getAsString() : "";
 
 		List<ChipSpec.Pin> pins = new ArrayList<>();
@@ -100,7 +102,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		long gates = CellCosts.gates(netlist);
 		int depth = Math.max(1, circuit.depth());
 		int area = (int) Math.min(Integer.MAX_VALUE, Math.round(gates * process.gateArea));
-		int cycles = (int) Math.max(1, Math.min(MAX_CYCLES, (long) process.speed * chipPackage.speed / 100 / depth));
+		int cycles = (int) Math.max(1, Math.min(process.maxCycles, (long) process.speed * chipPackage.speed / 100 / depth));
 		int cost = (int) Math.min(Integer.MAX_VALUE, chipPackage.cost + (gates * process.cost + 999) / 1000);
 		ChipSpec spec = new ChipSpec(hash, name, process.id, chipPackage.id, pins, netlist.cells().size(), area, cycles, cost);
 		return new ChipFile(spec, netlist);

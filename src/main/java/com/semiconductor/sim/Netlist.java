@@ -22,7 +22,11 @@ public record Netlist(List<Port> ports, List<Cell> cells, Map<Integer, Integer> 
 	public record Port(String name, boolean input, int[] bits) {
 	}
 
-	public record Cell(String name, String type, Map<String, int[]> pins, Map<String, String> params) {
+	public record Cell(String name, String type, Map<String, int[]> pins, Map<String, String> params, byte[] data) {
+		public Cell(String name, String type, Map<String, int[]> pins, Map<String, String> params) {
+			this(name, type, pins, params, null);
+		}
+
 		public int[] pin(String key) {
 			int[] bits = pins.get(key);
 			if (bits == null) {
@@ -43,6 +47,26 @@ public record Netlist(List<Port> ports, List<Cell> cells, Map<Integer, Integer> 
 		public boolean flag(String key) {
 			return number(key, 0) != 0;
 		}
+	}
+
+	/** This netlist with the contents of its ROM cell filled in. */
+	public Netlist withRom(byte[] rom) {
+		boolean found = false;
+		List<Cell> filled = new ArrayList<>(cells.size());
+		for (Cell cell : cells) {
+			if (cell.type().equals("$rom")) {
+				if (found || rom == null || cell.number("SIZE", 0) != rom.length) {
+					throw new SimException("the ROM contents do not match the chip");
+				}
+				found = true;
+				cell = new Cell(cell.name(), cell.type(), cell.pins(), cell.params(), rom);
+			}
+			filled.add(cell);
+		}
+		if (rom != null && !found) {
+			throw new SimException("the ROM contents do not match the chip");
+		}
+		return new Netlist(ports, filled, init);
 	}
 
 	public Port port(String name) {

@@ -40,6 +40,24 @@ public final class Payloads {
 	}
 
 	/** The color of a lamp: from the server to open the picker, from the client to change it. */
+	/** A changed rectangle of a display's picture. */
+	public record DisplayPatch(BlockPos pos, int x, int y, int width, int height, int[] colors) implements CustomPacketPayload {
+		public static final Type<DisplayPatch> TYPE = of("display_patch");
+		public static final StreamCodec<RegistryFriendlyByteBuf, DisplayPatch> CODEC = StreamCodec.of((b, p) -> {
+			b.writeBlockPos(p.pos);
+			b.writeVarInt(p.x);
+			b.writeVarInt(p.y);
+			b.writeVarInt(p.width);
+			b.writeVarInt(p.height);
+			b.writeVarIntArray(p.colors);
+		}, b -> new DisplayPatch(b.readBlockPos(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarIntArray()));
+
+		@Override
+		public Type<DisplayPatch> type() {
+			return TYPE;
+		}
+	}
+
 	public record LampColor(BlockPos pos, int color) implements CustomPacketPayload {
 		public static final Type<LampColor> TYPE = of("lamp_color");
 		public static final StreamCodec<RegistryFriendlyByteBuf, LampColor> CODEC = StreamCodec.of((b, p) -> {

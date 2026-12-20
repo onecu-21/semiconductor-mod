@@ -39,6 +39,12 @@ chipc build counter        # writes counter/counter.chip
    North, South, West, East) to connect it to the world.
 3. Press **Power on**.
 
+**Cable.** Carries a signal any distance without losing strength, and carries the
+picture from a workbench face to every display on it. Everything touching one
+run of cable shares one signal, so keep separate lines apart. Redstone dust can
+take a signal from a cable but not feed one; use a repeater for that. A run is at
+most 512 blocks.
+
 | Craft | Recipe (top to bottom) |
 | --- | --- |
 | Chip Design Terminal | glass glass glass / iron, redstone block, iron / iron iron iron |
@@ -58,8 +64,23 @@ and connect a 35-bit output to that face:
 output [34:0] screen   // {we, y[4:0], x[4:0], r[7:0], g[7:0], b[7:0]}
 ```
 
+A panel has more pixels than these coordinates reach, so a 32×32 chip is scaled
+up. To draw every pixel, use a 41-bit output:
+
+```verilog
+output [40:0] screen   // {we, y[7:0], x[7:0], r[7:0], g[7:0], b[7:0]}
+```
+
+See [examples/bounce](examples/bounce), which redraws only what moved.
+
 Every clock cycle in which `we` is 1 writes one pixel; (0, 0) is the top left.
 See [examples/screen](examples/screen) for a moving gradient.
+
+**Panels.** Build a flat wall of displays, then right-click one corner and the
+opposite corner with an empty hand. They become one screen, up to 16×16 blocks,
+with 32 pixels per block, up to 256×256. Connect the workbench or a cable to any
+of them. Right-click the same display twice to split the panel; breaking a
+block also splits it.
 
 **RGB Lamp.** Use it to choose red, green and blue (0–255 each). Its brightness
 is the redstone signal it receives (0–15); no chip is needed.
@@ -68,13 +89,34 @@ is the redstone signal it receives (0–15); no chip is needed.
 | --- | --- |
 | Display | iron iron iron / glass, redstone block, glass / iron iron iron |
 | RGB Lamp | red dye (middle) / green dye, redstone lamp, blue dye |
+| Cable (6) | three copper ingots in a row |
+
+## ROM chips
+
+A chip can be nothing but a table of bytes, up to 8 MiB, with no Verilog:
+
+```toml
+name = "video"
+process = "28nm"
+package = "BGA256"
+
+[rom]
+file = "video.bin"
+
+[pins]
+addr = "1..20"
+data = "21..28"
+```
+
+Wire `addr` and `data` to another chip on the board. See
+[examples/video](examples/video), a player for run-length coded video.
 
 ## chip.toml
 
 ```toml
 name = "counter"
 top = "counter"          # top module; defaults to name
-process = "28nm"         # 180nm, 90nm, 65nm, 28nm, 7nm
+process = "28nm"         # 180nm, 90nm, 65nm, 28nm, 7nm, 3nm
 package = "DIP40"        # DIP8, DIP40, QFP64, QFP144, BGA256
 clock = "clk"            # omit for purely combinational chips
 # sources = ["src/**/*.v", "src/**/*.sv"]
@@ -93,7 +135,7 @@ out = "10..13"           # least significant bit first
 **Clock.** Each board has one clock, wired automatically. The number of cycles
 per game tick is `speed × package factor ÷ logic depth`, at most 10,000
 (200 kHz at 20 TPS); a board uses its slowest chip. A board that needs more than
-20 ms of CPU for a tick runs fewer cycles instead of lagging the server.
+40 ms of CPU for a tick runs fewer cycles instead of lagging the server.
 
 | Process | µm²/gate | Speed | Redstone per 1000 gates |
 | --- | --- | --- | --- |
@@ -102,6 +144,9 @@ per game tick is `speed × package factor ÷ logic depth`, at most 10,000
 | 65nm | 2.5 | 70,000 | 6 |
 | 28nm | 1 | 160,000 | 12 |
 | 7nm | 0.25 | 400,000 | 40 |
+| 3nm | 0.12 | 4,000,000 | 100 |
+
+3nm is the only node that runs past 10,000 cycles per tick, up to 100,000 (2 MHz). The 40 ms budget below still applies.
 
 | Package | Pins | Redstone | Speed factor |
 | --- | --- | --- | --- |

@@ -36,6 +36,9 @@ public final class Content {
 	public static final Block DISPLAY = block("display", DisplayBlock::new);
 	public static final Block RGB_LAMP = block("rgb_lamp", p -> new RgbLampBlock(p.lightLevel(s -> s.getValue(RgbLampBlock.POWER))));
 
+	public static final Block CABLE = block("cable", CableBlock::new);
+	public static final Item CABLE_ITEM = blockItem("cable", CABLE);
+
 	public static final Item DISPLAY_ITEM = blockItem("display", DISPLAY);
 	public static final Item RGB_LAMP_ITEM = blockItem("rgb_lamp", RGB_LAMP);
 	public static final Item DESIGN_TERMINAL_ITEM = blockItem("design_terminal", DESIGN_TERMINAL);
@@ -81,6 +84,7 @@ public final class Content {
 			output.accept(PCB_WORKBENCH_ITEM);
 			output.accept(DISPLAY_ITEM);
 			output.accept(RGB_LAMP_ITEM);
+			output.accept(CABLE_ITEM);
 		});
 	}
 }

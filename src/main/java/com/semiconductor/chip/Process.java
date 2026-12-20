@@ -2,11 +2,12 @@ package com.semiconductor.chip;
 
 /** Manufacturing nodes. Newer ones are smaller and faster but cost more. */
 public enum Process {
-	NM180("180nm", 10.0, 20_000, 2),
-	NM90("90nm", 4.0, 45_000, 4),
-	NM65("65nm", 2.5, 70_000, 6),
-	NM28("28nm", 1.0, 160_000, 12),
-	NM7("7nm", 0.25, 400_000, 40);
+	NM180("180nm", 10.0, 20_000, 2, 10_000),
+	NM90("90nm", 4.0, 45_000, 4, 10_000),
+	NM65("65nm", 2.5, 70_000, 6, 10_000),
+	NM28("28nm", 1.0, 160_000, 12, 10_000),
+	NM7("7nm", 0.25, 400_000, 40, 10_000),
+	NM3("3nm", 0.12, 4_000_000, 100, 100_000);
 
 	public final String id;
 	/** Square micrometres per gate. */
@@ -16,7 +17,11 @@ public enum Process {
 	/** Redstone dust per thousand gates. */
 	public final int cost;
 
-	Process(String id, double gateArea, int speed, int cost) {
+	/** The most cycles per tick any chip of this node runs. */
+	public final int maxCycles;
+
+	Process(String id, double gateArea, int speed, int cost, int maxCycles) {
+		this.maxCycles = maxCycles;
 		this.id = id;
 		this.gateArea = gateArea;
 		this.speed = speed;

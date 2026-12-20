@@ -166,7 +166,7 @@ class SimulationTest {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
 			zip.putNextEntry(new ZipEntry("netlist.json"));
-			zip.write(new byte[20 << 20]);
+			zip.write(new byte[40 << 20]);
 		}
 		SimException e = assertThrows(SimException.class, () -> ChipFile.read(bytes.toByteArray()));
 		assertTrue(e.getMessage().contains("too large"), e.getMessage());
@@ -208,6 +208,18 @@ class SimulationTest {
 			assertEquals(i >> 1 & 1, board.circuit().output(1));
 			board.circuit().clock();
 		}
+	}
+
+	@Test
+	void romReturnsItsFile() {
+		ChipFile rom = chip("rom");
+		Circuit circuit = Circuit.compile(rom.netlist(), new int[0]);
+		for (int address : new int[] {0, 1, 255, 299, 300, 511}) {
+			circuit.setInput(0, address);
+			circuit.settle();
+			assertEquals(address < 300 ? (address * 7 + 3) % 256 : 0, circuit.output(0));
+		}
+		assertEquals(0, circuit.saveState().length);
 	}
 
 	@Test

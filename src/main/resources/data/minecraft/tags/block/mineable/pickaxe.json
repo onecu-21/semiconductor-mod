@@ -1,1 +1,10 @@
-{"replace": false, "values": ["semiconductor:design_terminal", "semiconductor:pcb_workbench", "semiconductor:display", "semiconductor:rgb_lamp"]}
+{
+  "replace": false,
+  "values": [
+    "semiconductor:design_terminal",
+    "semiconductor:pcb_workbench",
+    "semiconductor:display",
+    "semiconductor:rgb_lamp",
+    "semiconductor:cable"
+  ]
+}

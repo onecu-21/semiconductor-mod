@@ -42,6 +42,7 @@ replay_*.log
 # chipc
 tool/target/
 *.chip
+examples/video/rom/video.bin
 !src/test/resources/chips/*.chip
 
 # local planning notes

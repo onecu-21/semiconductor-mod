@@ -219,7 +219,7 @@ public class BoardScreen extends Screen {
 			if (to != null && !to.equals(from)) {
 				send(BoardAction.WIRE, code(from), code(to));
 			} else if (side >= 0 && pin != null) {
-				int width = pin.width() == BoardDesign.DISPLAY_WIDTH && !pin.input() ? BoardDesign.DISPLAY_WIDTH : pin.width() >= 4 ? 4 : 1;
+				int width = BoardDesign.isDisplay(pin.width()) && !pin.input() ? pin.width() : pin.width() >= 4 ? 4 : 1;
 				send(BoardAction.CONNECT, side, code(from), 0, width);
 			}
 			return true;
@@ -234,17 +234,17 @@ public class BoardScreen extends Screen {
 			if (pin == null) {
 				return;
 			}
-			boolean screen = pin.width() == BoardDesign.DISPLAY_WIDTH && !pin.input();
+			boolean screen = BoardDesign.isDisplay(pin.width()) && !pin.input();
 			int bit = c.bit() + c.width();
 			int width = c.width();
-			if (width == BoardDesign.DISPLAY_WIDTH) {
+			if (BoardDesign.isDisplay(width)) {
 				bit = 0;
 				width = 1;
 			} else if (bit + width > pin.width()) {
 				bit = 0;
 				// After the last range: one bit, four bits and, if it fits, the screen.
 				if (width == 4 && screen) {
-					width = BoardDesign.DISPLAY_WIDTH;
+					width = pin.width();
 				} else {
 					width = width == 4 || pin.width() < 4 ? 1 : 4;
 				}
@@ -322,7 +322,7 @@ public class BoardScreen extends Screen {
 			String label = Component.translatable("screen.semiconductor.side." + SIDES[side]).getString();
 			if (connector != null) {
 				String pin = design.pin(connector.pin()).map(ChipSpec.Pin::name).orElse("?");
-				String bits = connector.width() == BoardDesign.DISPLAY_WIDTH ? " ▦" : connector.width() == 1 ? "[" + connector.bit() + "]" : "[" + (connector.bit() + 3) + ":" + connector.bit() + "]";
+				String bits = BoardDesign.isDisplay(connector.width()) ? " ▦" : connector.width() == 1 ? "[" + connector.bit() + "]" : "[" + (connector.bit() + 3) + ":" + connector.bit() + "]";
 				label += " " + (connector.pin().slot() + 1) + "." + pin + bits;
 			}
 			graphics.text(font, fit(label, 90), x + 2, y + 2, 0xFFFFFFFF);

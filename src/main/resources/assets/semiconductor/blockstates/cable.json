@@ -1,0 +1,138 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "power": "0"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_core"
+      }
+    },
+    {
+      "when": {
+        "power": "0",
+        "north": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm"
+      }
+    },
+    {
+      "when": {
+        "power": "0",
+        "east": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "power": "0",
+        "south": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "power": "0",
+        "west": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "power": "0",
+        "up": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "power": "0",
+        "down": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "power": "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_core_on"
+      }
+    },
+    {
+      "when": {
+        "power": "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15",
+        "north": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm_on"
+      }
+    },
+    {
+      "when": {
+        "power": "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15",
+        "east": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm_on",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "power": "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15",
+        "south": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm_on",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "power": "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15",
+        "west": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm_on",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "power": "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15",
+        "up": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm_on",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "power": "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15",
+        "down": "true"
+      },
+      "apply": {
+        "model": "semiconductor:block/cable_arm_on",
+        "x": 90
+      }
+    }
+  ]
+}

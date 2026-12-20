@@ -5,7 +5,7 @@
   "item.semiconductor.chip.named": "칩: %s",
   "item.semiconductor.circuit_board": "회로 기판",
   "tooltip.semiconductor.spec": "셀 %s개, %s µm²",
-  "tooltip.semiconductor.clock": "틱당 %s 사이클 (최대 클럭의 %s%%)",
+  "tooltip.semiconductor.clock": "틱당 %s 사이클 (%s kHz)",
   "message.semiconductor.error": "할 수 없습니다: %s",
   "message.semiconductor.cost": "이 칩은 레드스톤 가루 %s개가 필요합니다. 보유: %s개",
   "message.semiconductor.issued": "%s 칩을 제작했습니다 (레드스톤 %s개, 틱당 %s 사이클).",
@@ -35,5 +35,10 @@
   "drc.semiconductor.bad_connector": "커넥터 범위 오류: %s",
   "drc.semiconductor.unconnected_input": "연결되지 않은 입력: %s",
   "block.semiconductor.display": "디스플레이",
-  "block.semiconductor.rgb_lamp": "RGB 램프"
+  "block.semiconductor.rgb_lamp": "RGB 램프",
+  "block.semiconductor.cable": "전선",
+  "message.semiconductor.panel_first": "첫 번째 꼭짓점을 골랐습니다. 반대쪽 꼭짓점을 우클릭하세요",
+  "message.semiconductor.panel_made": "%s×%s 화면으로 묶었습니다",
+  "message.semiconductor.panel_split": "화면을 풀었습니다",
+  "message.semiconductor.panel_bad": "같은 방향을 보는 디스플레이로 된 평평한 사각형의 두 꼭짓점을 고르세요 (최대 %s×%1$s)"
 }

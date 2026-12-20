@@ -19,6 +19,9 @@ final class CellCosts {
 		if (cell.type().equals("$mem_v2")) {
 			return cell.number("SIZE", 0) * cell.number("WIDTH", 0);
 		}
+		if (cell.type().equals("$rom")) {
+			return cell.number("SIZE", 0) / 8;
+		}
 		int[] out = cell.pins().containsKey("Q") ? cell.pin("Q") : cell.pin("Y");
 		long w = out.length;
 		if (cell.pins().containsKey("A")) {

@@ -5,7 +5,7 @@
   "item.semiconductor.chip.named": "Chip: %s",
   "item.semiconductor.circuit_board": "Circuit Board",
   "tooltip.semiconductor.spec": "%s cells, %s µm²",
-  "tooltip.semiconductor.clock": "%s cycles/tick (%s%% of max clock)",
+  "tooltip.semiconductor.clock": "%s cycles/tick (%s kHz)",
   "message.semiconductor.error": "Cannot do that: %s",
   "message.semiconductor.cost": "This chip costs %s redstone dust; you have %s.",
   "message.semiconductor.issued": "Fabricated %s for %s redstone (%s cycles per tick).",
@@ -35,5 +35,10 @@
   "drc.semiconductor.bad_connector": "Connector out of range: %s",
   "drc.semiconductor.unconnected_input": "Input not connected: %s",
   "block.semiconductor.display": "Display",
-  "block.semiconductor.rgb_lamp": "RGB Lamp"
+  "block.semiconductor.rgb_lamp": "RGB Lamp",
+  "block.semiconductor.cable": "Cable",
+  "message.semiconductor.panel_first": "First corner picked. Right-click the opposite corner.",
+  "message.semiconductor.panel_made": "%s×%s screen",
+  "message.semiconductor.panel_split": "Screen split apart",
+  "message.semiconductor.panel_bad": "Pick two corners of one flat rectangle of displays facing the same way (up to %s×%1$s)"
 }

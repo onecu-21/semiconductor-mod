@@ -21,6 +21,12 @@ public record BoardDesign(List<Placed> chips, List<Wire> wires, List<Connector> 
 
 	/** {@code {we, y[4:0], x[4:0], rgb[23:0]}} */
 	public static final int DISPLAY_WIDTH = 35;
+	/** Like {@link #DISPLAY_WIDTH} with 8-bit coordinates, for panels up to 256 pixels. */
+	public static final int WIDE_DISPLAY_WIDTH = 41;
+
+	public static boolean isDisplay(int width) {
+		return width == DISPLAY_WIDTH || width == WIDE_DISPLAY_WIDTH;
+	}
 
 	public record Placed(int slot, ChipSpec spec) {
 		public static final Codec<Placed> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -53,7 +59,7 @@ public record BoardDesign(List<Placed> chips, List<Wire> wires, List<Connector> 
 				Codec.intRange(0, SIDES - 1).fieldOf("side").forGetter(Connector::side),
 				PinRef.CODEC.fieldOf("pin").forGetter(Connector::pin),
 				Codec.intRange(0, 63).fieldOf("bit").forGetter(Connector::bit),
-				Codec.intRange(1, DISPLAY_WIDTH).fieldOf("width").forGetter(Connector::width)
+				Codec.intRange(1, WIDE_DISPLAY_WIDTH).fieldOf("width").forGetter(Connector::width)
 		).apply(i, Connector::new));
 	}
 

@@ -1,6 +1,8 @@
 package com.semiconductor.world;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.stream.LongStream;
 
 import com.mojang.serialization.Codec;
@@ -64,7 +66,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			case UNPIN -> design = design.withoutPin(pin(a));
 			case CONNECT -> {
 				ChipSpec.Pin pin = design.pin(pin(b)).orElse(null);
-				if (a >= 0 && a < BoardDesign.SIDES && pin != null && !pin.clock() && (d == 1 || d == 4 || d == BoardDesign.DISPLAY_WIDTH && !pin.input()) && c >= 0 && c + d <= pin.width()) {
+				if (a >= 0 && a < BoardDesign.SIDES && pin != null && !pin.clock() && (d == 1 || d == 4 || BoardDesign.isDisplay(d) && !pin.input()) && c >= 0 && c + d <= pin.width()) {
 					design = design.withConnector(a, new BoardDesign.Connector(a, pin(b), c, d));
 				}
 			}
@@ -205,9 +207,9 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			int[] next = new int[BoardDesign.SIDES];
 			for (int i = 0; i < step.outputs().length; i++) {
 				BoardDesign.Connector connector = board.outputs().get(i);
-				if (connector.width() == BoardDesign.DISPLAY_WIDTH) {
+				if (BoardDesign.isDisplay(connector.width())) {
 					Direction side = Direction.from3DDataValue(connector.side());
-					if (level.getBlockEntity(worldPosition.relative(side)) instanceof DisplayBlockEntity display) {
+					for (DisplayBlockEntity display : displays(worldPosition.relative(side))) {
 						display.draw(step.frames()[i]);
 					}
 				} else {
@@ -218,6 +220,23 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			// Registers change every tick, so the chunk has to be saved.
 			setChanged();
 		}
+	}
+
+	/** The display at the position, or every display on the cable that starts there. */
+	private Set<DisplayBlockEntity> displays(BlockPos pos) {
+		Set<DisplayBlockEntity> found = new LinkedHashSet<>();
+		if (level.getBlockState(pos).getBlock() instanceof CableBlock) {
+			for (BlockPos cable : CableBlock.network(level, pos)) {
+				for (Direction direction : Direction.values()) {
+					if (level.getBlockEntity(cable.relative(direction)) instanceof DisplayBlockEntity display) {
+						found.add(display.screen());
+					}
+				}
+			}
+		} else if (level.getBlockEntity(pos) instanceof DisplayBlockEntity display) {
+			found.add(display.screen());
+		}
+		return found;
 	}
 
 	private void emit(int[] next) {
