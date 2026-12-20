@@ -1,0 +1,8 @@
+name = "screen"
+process = "28nm"
+package = "BGA256"
+clock = "clk"
+
+[pins]
+clk = 1
+screen = "2..36"

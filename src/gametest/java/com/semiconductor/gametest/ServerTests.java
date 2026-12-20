@@ -19,6 +19,9 @@ import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Network;
 import com.semiconductor.world.Content;
+import com.semiconductor.world.DisplayBlockEntity;
+import com.semiconductor.world.RgbLampBlock;
+import com.semiconductor.world.RgbLampBlockEntity;
 import com.semiconductor.world.WorkbenchBlockEntity;
 
 public class ServerTests {
@@ -90,6 +93,38 @@ public class ServerTests {
 					helper.assertTrue(bench.signal(Direction.EAST) == 0, "powered off board still emits");
 				})
 				.thenSucceed();
+	}
+
+	@GameTest
+	public void chipDrawsOnTheDisplay(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "screen");
+		helper.setBlock(BENCH.east(), Content.DISPLAY);
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "screen"), 0, BoardDesign.DISPLAY_WIDTH);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(bench.powered(), "board did not start");
+		DisplayBlockEntity display = helper.getBlockEntity(BENCH.east(), DisplayBlockEntity.class);
+		// The green channel is the row, so the last row must be 248.
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue((display.pixel(31, 31) >> 8 & 255) == 248 && (display.pixel(0, 16) >> 8 & 255) == 128,
+						"picture not drawn"))
+				.thenExecute(() -> helper.assertTrue(bench.signal(Direction.EAST) == 0, "a display connector must not emit redstone"))
+				.thenSucceed();
+	}
+
+	@GameTest
+	public void lampBrightnessIsTheSignal(GameTestHelper helper) {
+		BlockPos lamp = BENCH;
+		helper.setBlock(lamp, Content.RGB_LAMP);
+		helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 0, "lit without a signal");
+		helper.setBlock(lamp.west(), Blocks.REDSTONE_BLOCK);
+		helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 15, "not lit");
+		helper.setBlock(lamp.west(), Blocks.AIR);
+		helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 0, "stays lit");
+		RgbLampBlockEntity entity = helper.getBlockEntity(lamp, RgbLampBlockEntity.class);
+		entity.setColor(0xFF12_3456);
+		helper.assertTrue(entity.color() == 0x123456, "color not stored");
+		helper.succeed();
 	}
 
 	@GameTest

@@ -19,6 +19,9 @@ public record BoardDesign(List<Placed> chips, List<Wire> wires, List<Connector> 
 	public static final int MAX_WIRES = 256;
 	public static final BoardDesign EMPTY = new BoardDesign(List.of(), List.of(), List.of());
 
+	/** {@code {we, y[4:0], x[4:0], rgb[23:0]}} */
+	public static final int DISPLAY_WIDTH = 35;
+
 	public record Placed(int slot, ChipSpec spec) {
 		public static final Codec<Placed> CODEC = RecordCodecBuilder.create(i -> i.group(
 				Codec.intRange(0, SLOTS - 1).fieldOf("slot").forGetter(Placed::slot),
@@ -42,14 +45,15 @@ public record BoardDesign(List<Placed> chips, List<Wire> wires, List<Connector> 
 
 	/**
 	 * Joins a block face to {@code width} bits of a pin starting at {@code bit}.
-	 * One bit is plain on/off redstone, four bits are the signal strength.
+	 * One bit is plain on/off redstone, four bits are the signal strength and
+	 * {@link #DISPLAY_WIDTH} bits drive a display block next to the face.
 	 */
 	public record Connector(int side, PinRef pin, int bit, int width) {
 		public static final Codec<Connector> CODEC = RecordCodecBuilder.create(i -> i.group(
 				Codec.intRange(0, SIDES - 1).fieldOf("side").forGetter(Connector::side),
 				PinRef.CODEC.fieldOf("pin").forGetter(Connector::pin),
 				Codec.intRange(0, 63).fieldOf("bit").forGetter(Connector::bit),
-				Codec.intRange(1, 4).fieldOf("width").forGetter(Connector::width)
+				Codec.intRange(1, DISPLAY_WIDTH).fieldOf("width").forGetter(Connector::width)
 		).apply(i, Connector::new));
 	}
 

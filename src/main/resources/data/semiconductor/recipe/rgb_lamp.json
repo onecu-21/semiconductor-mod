@@ -1,0 +1,1 @@
+{"type": "minecraft:crafting_shaped", "category": "redstone", "pattern": [" R ", "GLB"], "key": {"R": "minecraft:red_dye", "G": "minecraft:green_dye", "L": "minecraft:redstone_lamp", "B": "minecraft:blue_dye"}, "result": {"id": "semiconductor:rgb_lamp", "count": 1}}

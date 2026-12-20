@@ -64,7 +64,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			case UNPIN -> design = design.withoutPin(pin(a));
 			case CONNECT -> {
 				ChipSpec.Pin pin = design.pin(pin(b)).orElse(null);
-				if (a >= 0 && a < BoardDesign.SIDES && pin != null && !pin.clock() && (d == 1 || d == 4) && c >= 0 && c + d <= pin.width()) {
+				if (a >= 0 && a < BoardDesign.SIDES && pin != null && !pin.clock() && (d == 1 || d == 4 || d == BoardDesign.DISPLAY_WIDTH && !pin.input()) && c >= 0 && c + d <= pin.width()) {
 					design = design.withConnector(a, new BoardDesign.Connector(a, pin(b), c, d));
 				}
 			}
@@ -200,12 +200,19 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			int signal = level.getSignal(worldPosition.relative(side), side);
 			inputs[i] = connector.width() == 1 ? (signal > 0 ? 1 : 0) : signal;
 		}
-		long[] outputs = simulation.exchange(inputs);
-		if (outputs != null) {
+		Simulation.Step step = simulation.exchange(inputs);
+		if (step != null) {
 			int[] next = new int[BoardDesign.SIDES];
-			for (int i = 0; i < outputs.length; i++) {
+			for (int i = 0; i < step.outputs().length; i++) {
 				BoardDesign.Connector connector = board.outputs().get(i);
-				next[connector.side()] = connector.width() == 1 ? (int) outputs[i] * 15 : (int) outputs[i];
+				if (connector.width() == BoardDesign.DISPLAY_WIDTH) {
+					Direction side = Direction.from3DDataValue(connector.side());
+					if (level.getBlockEntity(worldPosition.relative(side)) instanceof DisplayBlockEntity display) {
+						display.draw(step.frames()[i]);
+					}
+				} else {
+					next[connector.side()] = connector.width() == 1 ? (int) step.outputs()[i] * 15 : (int) step.outputs()[i];
+				}
 			}
 			emit(next);
 			// Registers change every tick, so the chunk has to be saved.

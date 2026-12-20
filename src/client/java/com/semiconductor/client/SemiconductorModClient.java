@@ -3,11 +3,23 @@ package com.semiconductor.client;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
+import net.minecraft.client.core.registries.BuiltInClientRegistries;
+import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
+import net.minecraft.core.WritableRegistry;
+
 import com.semiconductor.net.Payloads;
+import com.semiconductor.world.Content;
 
 public class SemiconductorModClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
+		BlockEntityRenderers.register((WritableRegistry<BlockEntityRendererProvider<?, ?>>) BuiltInClientRegistries.BLOCK_ENTITY_RENDERER,
+				Content.DISPLAY_ENTITY, context -> new DisplayRenderer());
+		BlockEntityRenderers.register((WritableRegistry<BlockEntityRendererProvider<?, ?>>) BuiltInClientRegistries.BLOCK_ENTITY_RENDERER,
+				Content.RGB_LAMP_ENTITY, context -> new RgbLampRenderer());
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.LampColor.TYPE, (payload, context) ->
+				context.client().setScreenAndShow(new ColorScreen(payload.pos(), payload.color())));
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenTerminal.TYPE, (payload, context) ->
 				context.client().setScreenAndShow(new TerminalScreen(payload.pos())));
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.UploadResult.TYPE, (payload, context) -> {

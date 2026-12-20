@@ -1,0 +1,1 @@
+{"variants": {"facing=north": {"model": "semiconductor:block/display"}, "facing=east": {"model": "semiconductor:block/display", "y": 90}, "facing=south": {"model": "semiconductor:block/display", "y": 180}, "facing=west": {"model": "semiconductor:block/display", "y": 270}}}

@@ -1,5 +1,6 @@
 package com.semiconductor.world;
 
+import java.util.Arrays;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -9,6 +10,7 @@ import java.util.concurrent.TimeoutException;
 
 import com.semiconductor.SemiconductorMod;
 import com.semiconductor.board.Board;
+import com.semiconductor.board.BoardDesign;
 
 /**
  * Runs a board on worker threads, one tick's worth of cycles at a time. The
@@ -25,40 +27,75 @@ final class Simulation {
 				return thread;
 			});
 
+	/**
+	 * What one step produced, per board output: the value at its end and, for
+	 * display connectors, the pixels written ({@link #UNTOUCHED} elsewhere).
+	 */
+	record Step(long[] outputs, int[][] frames) {
+	}
+
+	static final int UNTOUCHED = -1;
+
 	final Board board;
-	private Future<long[]> step;
+	private Future<Step> step;
 
 	Simulation(Board board) {
 		this.board = board;
 	}
 
 	/**
-	 * @return the outputs of the finished step, or null while there is none; a
-	 *         new step is only started after the previous one was collected
+	 * @return the finished step, or null while there is none; a new step is only
+	 *         started after the previous one was collected
 	 */
-	long[] exchange(long[] inputs) {
-		long[] outputs = null;
+	Step exchange(long[] inputs) {
+		Step finished = null;
 		if (step != null) {
 			if (!step.isDone()) {
 				return null;
 			}
-			outputs = await();
+			finished = await();
 		}
-		step = WORKERS.submit(() -> {
-			for (int i = 0; i < inputs.length; i++) {
-				board.circuit().setInput(i, inputs[i]);
-			}
-			board.circuit().run(board.cyclesPerTick(), System.nanoTime() + BUDGET_NANOS);
-			long[] result = new long[board.outputs().size()];
-			for (int i = 0; i < result.length; i++) {
-				result[i] = board.circuit().output(i);
-			}
-			return result;
-		});
-		return outputs;
+		step = WORKERS.submit(() -> run(inputs));
+		return finished;
 	}
 
-	private long[] await() {
+	private Step run(long[] inputs) {
+		var circuit = board.circuit();
+		for (int i = 0; i < inputs.length; i++) {
+			circuit.setInput(i, inputs[i]);
+		}
+		int count = board.outputs().size();
+		int[][] frames = new int[count][];
+		boolean drawing = false;
+		for (int i = 0; i < count; i++) {
+			if (board.outputs().get(i).width() == BoardDesign.DISPLAY_WIDTH) {
+				frames[i] = new int[DisplayBlockEntity.PIXELS];
+				Arrays.fill(frames[i], UNTOUCHED);
+				drawing = true;
+			}
+		}
+		// A display sees every clock cycle, not just the last one of the tick.
+		Runnable sample = !drawing ? null : () -> {
+			for (int i = 0; i < count; i++) {
+				if (frames[i] != null) {
+					long value = circuit.output(i);
+					if ((value >>> 34 & 1) != 0) {
+						int x = (int) (value >>> 24) & 31;
+						int y = (int) (value >>> 29) & 31;
+						frames[i][y * DisplayBlockEntity.SIZE + x] = (int) value & 0xFFFFFF;
+					}
+				}
+			}
+		};
+		circuit.run(board.cyclesPerTick(), System.nanoTime() + BUDGET_NANOS, sample);
+		long[] outputs = new long[count];
+		for (int i = 0; i < count; i++) {
+			outputs[i] = circuit.output(i);
+		}
+		return new Step(outputs, frames);
+	}
+
+	private Step await() {
 		try {
 			return step.get(1, TimeUnit.SECONDS);
 		} catch (InterruptedException e) {

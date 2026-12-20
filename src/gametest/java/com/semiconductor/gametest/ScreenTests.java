@@ -12,11 +12,21 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.server.MinecraftServer;
 
+import com.semiconductor.board.BoardDesign;
+import com.semiconductor.chip.ChipFile;
+import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.client.BoardScreen;
+import com.semiconductor.client.ColorScreen;
 import com.semiconductor.client.TerminalScreen;
+import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Payloads;
+import com.semiconductor.world.BoardItem;
+import com.semiconductor.world.ChipLibrary;
+import com.semiconductor.world.RgbLampBlockEntity;
 import com.semiconductor.world.WorkbenchBlockEntity;
 
 /** Drives the real screens with the mouse and leaves screenshots behind. */
@@ -77,6 +87,55 @@ public class ScreenTests implements FabricClientGameTest {
 			context.takeScreenshot("board-powered");
 			game.getServer().runOnServer(server -> check(bench(server, bench).powered(), "not powered"));
 			context.setScreen(() -> null);
+
+			// A display fed by a chip, and three lit lamps beside it.
+			BlockPos screen = feet.offset(0, 1, 3);
+			BlockPos driver = screen.offset(0, -1, 0);
+			var server = game.getServer();
+			server.runCommand("setblock " + at(terminal) + " minecraft:air");
+			server.runCommand("setblock " + at(bench) + " minecraft:air");
+			server.runCommand("setblock " + at(driver) + " semiconductor:pcb_workbench");
+			server.runCommand("setblock " + at(screen) + " semiconductor:display[facing=north]");
+			int[] colors = {0xFF2020, 0x20FF40, 0x3060FF};
+			for (int i = 0; i < 3; i++) {
+				BlockPos lamp = feet.offset(1 - i, 0, 2);
+				int color = colors[i];
+				server.runCommand("setblock " + at(lamp.below()) + " minecraft:redstone_block");
+				server.runCommand("setblock " + at(lamp) + " semiconductor:rgb_lamp");
+				server.runOnServer(s -> ((RgbLampBlockEntity) s.overworld().getBlockEntity(lamp)).setColor(color));
+			}
+			server.runOnServer(s -> {
+				var spec = ChipLibraryAccess.add(s, ServerTests.chip("screen"));
+				var design = BoardDesign.EMPTY.withChip(0, spec);
+				design = design.withConnector(Direction.UP.get3DDataValue(), new BoardDesign.Connector(Direction.UP.get3DDataValue(),
+						new BoardDesign.PinRef(0, pinIndex(spec, "screen")), 0, BoardDesign.DISPLAY_WIDTH));
+				ItemStack board = BoardItem.of(design);
+				bench(s, driver).install(player(s), board);
+				bench(s, driver).act(player(s), BoardAction.POWER, 1, 0, 0, 0);
+			});
+			context.waitTicks(60);
+			context.takeScreenshot("display-and-lamps");
+			server.runOnServer(s -> ServerPlayNetworking.send(player(s), new Payloads.LampColor(feet.offset(1, 0, 2), 0xFF2020)));
+			context.waitForScreen(ColorScreen.class);
+			context.takeScreenshot("color-picker");
+			context.setScreen(() -> null);
+		}
+	}
+
+	private static int pinIndex(ChipSpec spec, String name) {
+		for (int i = 0; i < spec.pins().size(); i++) {
+			if (spec.pins().get(i).name().equals(name)) {
+				return i;
+			}
+		}
+		throw new AssertionError(name);
+	}
+
+	private static final class ChipLibraryAccess {
+		static ChipSpec add(MinecraftServer server, byte[] data) {
+			ChipFile file = ChipFile.read(data);
+			ChipLibrary.of(server).add(file, data);
+			return file.spec();
 		}
 	}
 

@@ -39,6 +39,20 @@ public final class Payloads {
 		}
 	}
 
+	/** The color of a lamp: from the server to open the picker, from the client to change it. */
+	public record LampColor(BlockPos pos, int color) implements CustomPacketPayload {
+		public static final Type<LampColor> TYPE = of("lamp_color");
+		public static final StreamCodec<RegistryFriendlyByteBuf, LampColor> CODEC = StreamCodec.of((b, p) -> {
+			b.writeBlockPos(p.pos);
+			b.writeInt(p.color);
+		}, b -> new LampColor(b.readBlockPos(), b.readInt()));
+
+		@Override
+		public Type<LampColor> type() {
+			return TYPE;
+		}
+	}
+
 	/** A {@code .chip} file picked in the design terminal. */
 	public record Upload(BlockPos pos, byte[] data) implements CustomPacketPayload {
 		public static final Type<Upload> TYPE = of("upload");

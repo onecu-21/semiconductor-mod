@@ -120,8 +120,16 @@ public final class Circuit {
 
 	/** Runs up to {@code cycles} edges, stopping early at the deadline. */
 	public int run(int cycles, long deadlineNanos) {
+		return run(cycles, deadlineNanos, null);
+	}
+
+	/** Like {@link #run(int, long)}, calling {@code sample} on the settled logic of every cycle. */
+	public int run(int cycles, long deadlineNanos, Runnable sample) {
 		settle();
 		for (int i = 0; i < cycles; i++) {
+			if (sample != null) {
+				sample.run();
+			}
 			clock();
 			if ((i & 63) == 63 && System.nanoTime() - deadlineNanos > 0) {
 				return i + 1;

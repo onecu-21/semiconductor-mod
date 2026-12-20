@@ -33,5 +33,7 @@
   "drc.semiconductor.width_mismatch": "Bit widths differ: %s",
   "drc.semiconductor.clock_wired": "Clocks are wired automatically: %s",
   "drc.semiconductor.bad_connector": "Connector out of range: %s",
-  "drc.semiconductor.unconnected_input": "Input not connected: %s"
+  "drc.semiconductor.unconnected_input": "Input not connected: %s",
+  "block.semiconductor.display": "Display",
+  "block.semiconductor.rgb_lamp": "RGB Lamp"
 }

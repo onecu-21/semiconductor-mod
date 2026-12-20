@@ -20,6 +20,7 @@ import com.semiconductor.sim.SimException;
 import com.semiconductor.world.ChipItem;
 import com.semiconductor.world.ChipLibrary;
 import com.semiconductor.world.Content;
+import com.semiconductor.world.RgbLampBlockEntity;
 import com.semiconductor.world.WorkbenchBlockEntity;
 
 public final class Network {
@@ -34,7 +35,16 @@ public final class Network {
 		toClient.register(Payloads.OpenTerminal.TYPE, Payloads.OpenTerminal.CODEC);
 		toClient.register(Payloads.UploadResult.TYPE, Payloads.UploadResult.CODEC);
 		toClient.register(Payloads.BoardView.TYPE, Payloads.BoardView.CODEC);
+		toClient.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);
 		var toServer = PayloadTypeRegistry.serverboundPlay();
+		toServer.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);
+		ServerPlayNetworking.registerGlobalReceiver(Payloads.LampColor.TYPE, (payload, context) -> {
+			ServerPlayer player = context.player();
+			if (canUse(player, payload.pos()) && player.mayBuild()
+					&& player.level().getBlockEntity(payload.pos()) instanceof RgbLampBlockEntity lamp) {
+				lamp.setColor(payload.color());
+			}
+		});
 		toServer.registerLarge(Payloads.Upload.TYPE, Payloads.Upload.CODEC, ChipFile.MAX_BYTES + 64);
 		toServer.register(Payloads.Edit.TYPE, Payloads.Edit.CODEC);
 

@@ -49,6 +49,26 @@ pin) or a face connector. Clicking a connector steps through the bits of a bus.
 **Eject board** turns the board into an item that can be installed in another
 empty workbench.
 
+## Display and RGB lamp
+
+**Display** (32×32 pixels, 24-bit color). Put it against a face of the workbench
+and connect a 35-bit output to that face:
+
+```verilog
+output [34:0] screen   // {we, y[4:0], x[4:0], r[7:0], g[7:0], b[7:0]}
+```
+
+Every clock cycle in which `we` is 1 writes one pixel; (0, 0) is the top left.
+See [examples/screen](examples/screen) for a moving gradient.
+
+**RGB Lamp.** Use it to choose red, green and blue (0–255 each). Its brightness
+is the redstone signal it receives (0–15); no chip is needed.
+
+| Craft | Recipe (top to bottom) |
+| --- | --- |
+| Display | iron iron iron / glass, redstone block, glass / iron iron iron |
+| RGB Lamp | red dye (middle) / green dye, redstone lamp, blue dye |
+
 ## chip.toml
 
 ```toml

@@ -81,7 +81,7 @@ public final class Drc {
 		}
 		for (BoardDesign.Connector c : design.connectors()) {
 			ChipSpec.Pin pin = design.pin(c.pin()).orElse(null);
-			if (pin == null || c.bit() + c.width() > pin.width()) {
+			if (pin == null || c.bit() + c.width() > pin.width() || c.width() == BoardDesign.DISPLAY_WIDTH && pin.input()) {
 				problems.add(new Problem("bad_connector", pin == null ? "?" : name(design, c.pin()), true));
 			}
 		}

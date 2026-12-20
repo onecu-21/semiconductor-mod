@@ -33,6 +33,11 @@ public final class Content {
 	public static final Block DESIGN_TERMINAL = block("design_terminal", DesignTerminalBlock::new);
 	public static final Block PCB_WORKBENCH = block("pcb_workbench", WorkbenchBlock::new);
 
+	public static final Block DISPLAY = block("display", DisplayBlock::new);
+	public static final Block RGB_LAMP = block("rgb_lamp", p -> new RgbLampBlock(p.lightLevel(s -> s.getValue(RgbLampBlock.POWER))));
+
+	public static final Item DISPLAY_ITEM = blockItem("display", DISPLAY);
+	public static final Item RGB_LAMP_ITEM = blockItem("rgb_lamp", RGB_LAMP);
 	public static final Item DESIGN_TERMINAL_ITEM = blockItem("design_terminal", DESIGN_TERMINAL);
 	public static final Item PCB_WORKBENCH_ITEM = blockItem("pcb_workbench", PCB_WORKBENCH);
 	public static final Item CHIP_ITEM = item("chip", ChipItem::new, new Item.Properties().stacksTo(16));
@@ -41,6 +46,13 @@ public final class Content {
 	public static final BlockEntityType<WorkbenchBlockEntity> WORKBENCH_ENTITY = Registry.register(
 			BuiltInRegistries.BLOCK_ENTITY_TYPE, SemiconductorMod.id("pcb_workbench"),
 			new BlockEntityType<>(WorkbenchBlockEntity::new, Set.of(PCB_WORKBENCH)));
+
+	public static final BlockEntityType<DisplayBlockEntity> DISPLAY_ENTITY = Registry.register(
+			BuiltInRegistries.BLOCK_ENTITY_TYPE, SemiconductorMod.id("display"),
+			new BlockEntityType<>(DisplayBlockEntity::new, Set.of(DISPLAY)));
+	public static final BlockEntityType<RgbLampBlockEntity> RGB_LAMP_ENTITY = Registry.register(
+			BuiltInRegistries.BLOCK_ENTITY_TYPE, SemiconductorMod.id("rgb_lamp"),
+			new BlockEntityType<>(RgbLampBlockEntity::new, Set.of(RGB_LAMP)));
 
 	private Content() {
 	}
@@ -67,6 +79,8 @@ public final class Content {
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.REDSTONE_BLOCKS).register(output -> {
 			output.accept(DESIGN_TERMINAL_ITEM);
 			output.accept(PCB_WORKBENCH_ITEM);
+			output.accept(DISPLAY_ITEM);
+			output.accept(RGB_LAMP_ITEM);
 		});
 	}
 }

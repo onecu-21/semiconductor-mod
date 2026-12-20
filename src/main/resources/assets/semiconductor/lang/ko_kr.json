@@ -33,5 +33,7 @@
   "drc.semiconductor.width_mismatch": "비트폭 불일치: %s",
   "drc.semiconductor.clock_wired": "클럭은 자동으로 연결됩니다: %s",
   "drc.semiconductor.bad_connector": "커넥터 범위 오류: %s",
-  "drc.semiconductor.unconnected_input": "연결되지 않은 입력: %s"
+  "drc.semiconductor.unconnected_input": "연결되지 않은 입력: %s",
+  "block.semiconductor.display": "디스플레이",
+  "block.semiconductor.rgb_lamp": "RGB 램프"
 }

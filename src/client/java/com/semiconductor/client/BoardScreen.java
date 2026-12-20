@@ -219,7 +219,8 @@ public class BoardScreen extends Screen {
 			if (to != null && !to.equals(from)) {
 				send(BoardAction.WIRE, code(from), code(to));
 			} else if (side >= 0 && pin != null) {
-				send(BoardAction.CONNECT, side, code(from), 0, pin.width() >= 4 ? 4 : 1);
+				int width = pin.width() == BoardDesign.DISPLAY_WIDTH && !pin.input() ? BoardDesign.DISPLAY_WIDTH : pin.width() >= 4 ? 4 : 1;
+				send(BoardAction.CONNECT, side, code(from), 0, width);
 			}
 			return true;
 		}
@@ -233,12 +234,20 @@ public class BoardScreen extends Screen {
 			if (pin == null) {
 				return;
 			}
+			boolean screen = pin.width() == BoardDesign.DISPLAY_WIDTH && !pin.input();
 			int bit = c.bit() + c.width();
 			int width = c.width();
-			if (bit + width > pin.width()) {
+			if (width == BoardDesign.DISPLAY_WIDTH) {
 				bit = 0;
-				// After the last range, switch between one bit and four.
-				width = width == 4 || pin.width() < 4 ? 1 : 4;
+				width = 1;
+			} else if (bit + width > pin.width()) {
+				bit = 0;
+				// After the last range: one bit, four bits and, if it fits, the screen.
+				if (width == 4 && screen) {
+					width = BoardDesign.DISPLAY_WIDTH;
+				} else {
+					width = width == 4 || pin.width() < 4 ? 1 : 4;
+				}
 			}
 			send(BoardAction.CONNECT, side, code(c.pin()), bit, width);
 		});
@@ -313,7 +322,7 @@ public class BoardScreen extends Screen {
 			String label = Component.translatable("screen.semiconductor.side." + SIDES[side]).getString();
 			if (connector != null) {
 				String pin = design.pin(connector.pin()).map(ChipSpec.Pin::name).orElse("?");
-				String bits = connector.width() == 1 ? "[" + connector.bit() + "]" : "[" + (connector.bit() + 3) + ":" + connector.bit() + "]";
+				String bits = connector.width() == BoardDesign.DISPLAY_WIDTH ? " ▦" : connector.width() == 1 ? "[" + connector.bit() + "]" : "[" + (connector.bit() + 3) + ":" + connector.bit() + "]";
 				label += " " + (connector.pin().slot() + 1) + "." + pin + bits;
 			}
 			graphics.text(font, fit(label, 90), x + 2, y + 2, 0xFFFFFFFF);
