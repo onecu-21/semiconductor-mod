@@ -1,0 +1,256 @@
+package com.semiconductor.world;
+
+import java.util.Arrays;
+import java.util.stream.LongStream;
+
+import com.mojang.serialization.Codec;
+
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Prediction;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+
+import com.semiconductor.SemiconductorMod;
+import com.semiconductor.board.Board;
+import com.semiconductor.board.BoardDesign;
+import com.semiconductor.board.Drc;
+import com.semiconductor.chip.ChipSpec;
+import com.semiconductor.net.BoardAction;
+import com.semiconductor.net.Payloads;
+import com.semiconductor.sim.SimException;
+
+public class WorkbenchBlockEntity extends BlockEntity {
+	private BoardDesign design = BoardDesign.EMPTY;
+	private boolean powered;
+	private long[] savedState;
+	private Simulation simulation;
+	/** Redstone level on each face, indexed by {@link Direction#get3DDataValue}. */
+	private final int[] signals = new int[BoardDesign.SIDES];
+
+	public WorkbenchBlockEntity(BlockPos pos, BlockState state) {
+		super(Content.WORKBENCH_ENTITY, pos, state);
+	}
+
+	public BoardDesign design() {
+		return design;
+	}
+
+	public boolean powered() {
+		return powered;
+	}
+
+	public int signal(Direction side) {
+		return signals[side.get3DDataValue()];
+	}
+
+	/** Handles an edit from the screen. Every argument is untrusted. */
+	public void act(ServerPlayer player, BoardAction action, int a, int b, int c, int d) {
+		BoardDesign before = design;
+		switch (action) {
+			case PLACE -> place(player, a, b);
+			case REMOVE -> remove(player, a);
+			case WIRE -> design = design.withWire(pin(a), pin(b));
+			case UNPIN -> design = design.withoutPin(pin(a));
+			case CONNECT -> {
+				ChipSpec.Pin pin = design.pin(pin(b)).orElse(null);
+				if (a >= 0 && a < BoardDesign.SIDES && pin != null && !pin.clock() && (d == 1 || d == 4) && c >= 0 && c + d <= pin.width()) {
+					design = design.withConnector(a, new BoardDesign.Connector(a, pin(b), c, d));
+				}
+			}
+			case DISCONNECT -> {
+				if (a >= 0 && a < BoardDesign.SIDES) {
+					design = design.withConnector(a, null);
+				}
+			}
+			case POWER -> {
+				if (a != 0) {
+					powerOn(player);
+				} else {
+					powerOff();
+				}
+			}
+			case EJECT -> eject(player);
+		}
+		if (design != before) {
+			// An edited board starts over.
+			powerOff();
+			setChanged();
+		}
+		show(player, false);
+	}
+
+	/** Pins travel as {@code slot << 8 | index}. */
+	private static BoardDesign.PinRef pin(int code) {
+		return new BoardDesign.PinRef(code >> 8, code & 255);
+	}
+
+	private void place(ServerPlayer player, int inventorySlot, int slot) {
+		Inventory inventory = player.getInventory();
+		if (slot < 0 || slot >= BoardDesign.SLOTS || design.chip(slot).isPresent()
+				|| inventorySlot < 0 || inventorySlot >= inventory.getContainerSize()) {
+			return;
+		}
+		ItemStack stack = inventory.getItem(inventorySlot);
+		ChipSpec spec = stack.get(Content.CHIP);
+		if (spec == null) {
+			return;
+		}
+		design = design.withChip(slot, spec);
+		if (!player.hasInfiniteMaterials()) {
+			stack.shrink(1);
+		}
+	}
+
+	private void remove(ServerPlayer player, int slot) {
+		design.chip(slot).ifPresent(spec -> {
+			design = design.withoutChip(slot);
+			if (!player.hasInfiniteMaterials()) {
+				give(player, ChipItem.of(spec));
+			}
+		});
+	}
+
+	static void give(ServerPlayer player, ItemStack stack) {
+		player.getInventory().placeItemBackInInventory(stack, Prediction.SERVER_ONLY);
+	}
+
+	private void eject(ServerPlayer player) {
+		if (!design.chips().isEmpty()) {
+			give(player, BoardItem.of(design));
+			design = BoardDesign.EMPTY;
+		}
+	}
+
+	public void install(ServerPlayer player, ItemStack stack) {
+		BoardDesign board = stack.get(Content.BOARD);
+		if (board == null) {
+			return;
+		}
+		if (!design.chips().isEmpty()) {
+			player.sendOverlayMessage(Component.translatable("message.semiconductor.occupied"));
+			return;
+		}
+		powerOff();
+		design = board;
+		if (!player.hasInfiniteMaterials()) {
+			stack.shrink(1);
+		}
+		setChanged();
+		player.sendOverlayMessage(Component.translatable("message.semiconductor.installed"));
+	}
+
+	private Board link() {
+		ChipLibrary library = ChipLibrary.of(((ServerLevel) level).getServer());
+		return Board.link(design, library::get);
+	}
+
+	private void powerOn(ServerPlayer player) {
+		if (powered) {
+			return;
+		}
+		try {
+			simulation = new Simulation(link());
+			powered = true;
+			setChanged();
+		} catch (SimException e) {
+			player.sendOverlayMessage(Component.translatable("message.semiconductor.error", e.getMessage()));
+		}
+	}
+
+	private void powerOff() {
+		simulation = null;
+		savedState = null;
+		powered = false;
+		emit(new int[BoardDesign.SIDES]);
+		setChanged();
+	}
+
+	void tick() {
+		if (!powered) {
+			return;
+		}
+		if (simulation == null) {
+			try {
+				simulation = new Simulation(link());
+				if (savedState != null) {
+					simulation.board.circuit().loadState(savedState);
+				}
+			} catch (SimException e) {
+				SemiconductorMod.LOGGER.warn("Board at {} cannot start: {}", worldPosition, e.getMessage());
+				powerOff();
+				return;
+			}
+		}
+		Board board = simulation.board;
+		long[] inputs = new long[board.inputs().size()];
+		for (int i = 0; i < inputs.length; i++) {
+			BoardDesign.Connector connector = board.inputs().get(i);
+			Direction side = Direction.from3DDataValue(connector.side());
+			int signal = level.getSignal(worldPosition.relative(side), side);
+			inputs[i] = connector.width() == 1 ? (signal > 0 ? 1 : 0) : signal;
+		}
+		long[] outputs = simulation.exchange(inputs);
+		if (outputs != null) {
+			int[] next = new int[BoardDesign.SIDES];
+			for (int i = 0; i < outputs.length; i++) {
+				BoardDesign.Connector connector = board.outputs().get(i);
+				next[connector.side()] = connector.width() == 1 ? (int) outputs[i] * 15 : (int) outputs[i];
+			}
+			emit(next);
+			// Registers change every tick, so the chunk has to be saved.
+			setChanged();
+		}
+	}
+
+	private void emit(int[] next) {
+		if (!Arrays.equals(signals, next)) {
+			System.arraycopy(next, 0, signals, 0, signals.length);
+			if (level != null && !isRemoved()) {
+				level.updateNeighborsAt(worldPosition, getBlockState().getBlock(), null);
+			}
+		}
+	}
+
+	public void show(ServerPlayer player, boolean open) {
+		ServerPlayNetworking.send(player, new Payloads.BoardView(worldPosition, design, powered, Drc.check(design), open));
+	}
+
+	@Override
+	protected void saveAdditional(ValueOutput output) {
+		super.saveAdditional(output);
+		output.store("board", BoardDesign.CODEC, design);
+		output.putBoolean("powered", powered);
+		long[] state = simulation != null ? simulation.state() : savedState;
+		if (powered && state != null) {
+			output.store("state", Codec.LONG_STREAM, LongStream.of(state));
+		}
+	}
+
+	@Override
+	protected void loadAdditional(ValueInput input) {
+		super.loadAdditional(input);
+		design = input.read("board", BoardDesign.CODEC).orElse(BoardDesign.EMPTY);
+		powered = input.getBooleanOr("powered", false);
+		savedState = input.read("state", Codec.LONG_STREAM).map(LongStream::toArray).orElse(null);
+		simulation = null;
+	}
+
+	/** Breaking the workbench keeps the board. */
+	@Override
+	public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+		if (level != null && !design.chips().isEmpty()) {
+			Block.popResource(level, pos, BoardItem.of(design));
+		}
+	}
+}

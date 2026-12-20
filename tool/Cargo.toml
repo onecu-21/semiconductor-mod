@@ -1,0 +1,29 @@
+[package]
+name = "chipc"
+version = "0.1.0"
+edition = "2021"
+license = "WTFPL"
+description = "Builds Verilog projects into .chip files for the Semiconductor Minecraft mod"
+
+[dependencies]
+anyhow = "1.0.105"
+glob = "0.3.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+toml = "1.2.3"
+wasmtime = "51.0.2"
+wasmtime-wasi = "51.0.2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+zstd = "0.14.5"
+
+[build-dependencies]
+sha2 = "0.11.3"
+ureq = "3.6.0"
+wasmtime = "51.0.2"
+zip = "2"
+zstd = "0.14.5"
+
+[profile.release]
+strip = true
+lto = "thin"

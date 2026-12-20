@@ -1,0 +1,1 @@
+{"type":"minecraft:crafting_shaped","category":"redstone","pattern":["CRC","PPP","P P"],"key":{"C":"minecraft:copper_ingot","R":"minecraft:redstone","P":"#minecraft:planks"},"result":{"id":"semiconductor:pcb_workbench","count":1}}

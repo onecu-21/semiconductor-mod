@@ -1,0 +1,8 @@
+name = "counter4"
+process = "28nm"
+package = "BGA256"
+clock = "clk"
+[pins]
+clk = 1
+out = "2..5"
+

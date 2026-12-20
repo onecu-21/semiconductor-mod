@@ -1,0 +1,1 @@
+{"parent":"minecraft:block/cube_bottom_top","textures":{"top":"semiconductor:block/pcb_workbench_top","side":"semiconductor:block/pcb_workbench_side","bottom":"semiconductor:block/machine_bottom"}}

@@ -1,0 +1,17 @@
+name = "seq"
+process = "28nm"
+package = "BGA256"
+clock = "clk"
+[pins]
+clk = 1
+rst = 2
+en = 3
+we = 4
+addr = "5..8"
+din = "9..16"
+count = "17..24"
+areg = "25..32"
+dout = "33..40"
+q = "41..48"
+boot = "49..56"
+

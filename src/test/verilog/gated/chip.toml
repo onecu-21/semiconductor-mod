@@ -1,0 +1,9 @@
+name = "gated"
+process = "28nm"
+package = "BGA256"
+clock = "clk"
+[pins]
+clk = 1
+a = 2
+y = 3
+

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "semiconductor",
+  "version": "${version}",
+  "name": "Semiconductor",
+  "description": "Design chips in Verilog and run them in the world.",
+  "authors": [
+    "onecu-21"
+  ],
+  "contact": {
+    "homepage": "https://github.com/onecu-21/semiconductor-mod",
+    "sources": "https://github.com/onecu-21/semiconductor-mod",
+    "issues": "https://github.com/onecu-21/semiconductor-mod/issues"
+  },
+  "license": "WTFPL",
+  "icon": "assets/semiconductor/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.semiconductor.SemiconductorMod"
+    ],
+    "client": [
+      "com.semiconductor.client.SemiconductorModClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.4",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

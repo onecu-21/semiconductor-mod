@@ -1,0 +1,127 @@
+# Semiconductor
+
+[한국어](README.ko-KR.md)
+
+A Fabric mod where you design chips in Verilog and run them inside Minecraft.
+Yosys synthesizes your code, and the resulting netlist decides how the chip
+behaves, how big it is, how fast it runs and what it costs.
+
+- Minecraft 26.4.x (developed on 26.4.1), Fabric Loader 0.20.1+, Fabric API, Java 25
+
+## Install
+
+**Mod:** put `semiconductor-<version>.jar` from
+[Releases](https://github.com/onecu-21/semiconductor-mod/releases) and Fabric API
+into your `mods` folder (server and client).
+
+**Build tool** (only needed by whoever designs chips). `chipc` is a single
+executable with Yosys built in; no Node.js, Python or Yosys install is needed.
+
+```sh
+# Linux, macOS
+curl -fsSL https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/install.sh | sh
+```
+
+On Windows, download `chipc-x86_64-pc-windows-msvc.zip` from Releases.
+
+## From Verilog to redstone
+
+```sh
+chipc new counter
+chipc build counter        # writes counter/counter.chip
+```
+
+1. Craft a **Chip Design Terminal**, use it, choose **Open file…** and pick the
+   `.chip` file. In survival the chip costs redstone dust. **Reload** sends the
+   same file again after you rebuild it.
+2. Craft a **PCB Workbench** and use it. Drag chips from the list into slots,
+   drag from pin to pin to wire them, and drag from a pin to a face (Down, Up,
+   North, South, West, East) to connect it to the world.
+3. Press **Power on**.
+
+| Craft | Recipe (top to bottom) |
+| --- | --- |
+| Chip Design Terminal | glass glass glass / iron, redstone block, iron / iron iron iron |
+| PCB Workbench | copper, redstone, copper / three planks / plank, empty, plank |
+
+In the editor, right click removes a chip (on its body), a pin's wires (on the
+pin) or a face connector. Clicking a connector steps through the bits of a bus.
+**Eject board** turns the board into an item that can be installed in another
+empty workbench.
+
+## chip.toml
+
+```toml
+name = "counter"
+top = "counter"          # top module; defaults to name
+process = "28nm"         # 180nm, 90nm, 65nm, 28nm, 7nm
+package = "DIP40"        # DIP8, DIP40, QFP64, QFP144, BGA256
+clock = "clk"            # omit for purely combinational chips
+# sources = ["src/**/*.v", "src/**/*.sv"]
+
+[pins]                   # every port of the top module
+clk = 1
+rst = 2
+out = "10..13"           # least significant bit first
+```
+
+## Rules of the hardware
+
+**Redstone.** A connector is one bit (any power is 1; a 1 emits 15) or four bits
+(signal strength 0–15). Each face has one connector.
+
+**Clock.** Each board has one clock, wired automatically. The number of cycles
+per game tick is `speed × package factor ÷ logic depth`, at most 10,000
+(200 kHz at 20 TPS); a board uses its slowest chip. A board that needs more than
+20 ms of CPU for a tick runs fewer cycles instead of lagging the server.
+
+| Process | µm²/gate | Speed | Redstone per 1000 gates |
+| --- | --- | --- | --- |
+| 180nm | 10 | 20,000 | 2 |
+| 90nm | 4 | 45,000 | 4 |
+| 65nm | 2.5 | 70,000 | 6 |
+| 28nm | 1 | 160,000 | 12 |
+| 7nm | 0.25 | 400,000 | 40 |
+
+| Package | Pins | Redstone | Speed factor |
+| --- | --- | --- | --- |
+| DIP8 | 8 | 1 | 70% |
+| DIP40 | 40 | 2 | 80% |
+| QFP64 | 64 | 6 | 90% |
+| QFP144 | 144 | 12 | 95% |
+| BGA256 | 256 | 32 | 100% |
+
+**Verilog.** Anything Yosys can synthesize, with these limits:
+
+- one clock, rising edge only; no derived or gated clocks
+- no `inout`, latches or combinational loops
+- signals up to 64 bits; memories up to 1 Mbit in total
+- memory reads through a clocked process become a register after the memory
+- at most 20,000 word-level cells per chip and per board
+- testbench constructs (`#10`, `$display`) have no effect on the chip
+
+## Servers
+
+The server never runs your Verilog tools. It receives the `.chip` file (at most
+1 MiB), checks it, computes the specification from the netlist itself and keeps
+the design in the world data. Simulation runs on worker threads and exchanges
+pin values with the world at tick boundaries. Boards pause when their chunk
+unloads and keep their registers and memory across restarts.
+
+## Development
+
+```sh
+./gradlew build                 # mod jar in build/libs, unit and server game tests
+./gradlew runClientGameTest     # drives the screens and takes screenshots
+cargo build --release --manifest-path tool/Cargo.toml
+src/test/build-chips.sh         # rebuild the test chips
+```
+
+Not implemented yet: the Foundry mode, packaging processes you perform in the
+world, advanced packaging, and the performance work needed to run something
+like Doom.
+
+## License
+
+[WTFPL](LICENSE). The `chipc` binary embeds [Yosys](https://github.com/YosysHQ/yosys)
+(ISC) as built by [YoWASP](https://yowasp.org/).

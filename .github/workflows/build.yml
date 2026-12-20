@@ -1,0 +1,80 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  mod:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod
+          path: build/libs/*.jar
+
+  tool:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup default stable
+      - run: cargo build --release --locked --manifest-path tool/Cargo.toml --target ${{ matrix.target }}
+      # Synthesize the example and the test chips with the binary just built.
+      - name: smoke test
+        shell: bash
+        run: |
+          chipc=tool/target/${{ matrix.target }}/release/chipc
+          $chipc build examples/counter
+          for dir in src/test/verilog/*/; do $chipc build "$dir" -o out.chip; done
+      - name: package
+        shell: bash
+        run: |
+          mkdir dist
+          cp LICENSE dist/
+          cd tool/target/${{ matrix.target }}/release
+          if [ -f chipc.exe ]; then
+            7z a ../../../../dist/chipc-${{ matrix.target }}.zip chipc.exe
+          else
+            tar -czf ../../../../dist/chipc-${{ matrix.target }}.tar.gz chipc
+          fi
+          cd ../../../../dist
+          for f in chipc-*; do (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") > "$f.sha256"; done
+          rm LICENSE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chipc-${{ matrix.target }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mod, tool]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

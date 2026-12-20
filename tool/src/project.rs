@@ -1,0 +1,240 @@
+//! chip.toml parsing, pre-checks and packaging of .chip files.
+use crate::yosys;
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Keep these in sync with the mod (chip/Process.java, chip/ChipPackage.java).
+const PROCESSES: &[&str] = &["180nm", "90nm", "65nm", "28nm", "7nm"];
+const PACKAGES: &[(&str, u32)] = &[("DIP8", 8), ("DIP40", 40), ("QFP64", 64), ("QFP144", 144), ("BGA256", 256)];
+/// Cell types the in-game simulator can run.
+const CELLS: &[&str] = &[
+    "$add", "$sub", "$mul", "$div", "$mod", "$divfloor", "$modfloor", "$neg", "$pos", "$not", "$and", "$or", "$xor",
+    "$xnor", "$reduce_and", "$reduce_or", "$reduce_xor", "$reduce_xnor", "$reduce_bool", "$logic_not", "$logic_and",
+    "$logic_or", "$eq", "$ne", "$eqx", "$nex", "$lt", "$le", "$gt", "$ge", "$shl", "$shr", "$sshl", "$sshr",
+    "$shift", "$shiftx", "$mux", "$pmux", "$bmux", "$demux", "$dff", "$dffe", "$adff", "$adffe", "$sdff",
+    "$sdffe", "$sdffce", "$mem_v2", "$scopeinfo",
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    name: String,
+    top: Option<String>,
+    process: String,
+    package: String,
+    clock: Option<String>,
+    sources: Option<Vec<String>>,
+    pins: BTreeMap<String, toml::Value>,
+}
+
+#[derive(Serialize)]
+struct Pin {
+    name: String,
+    dir: &'static str,
+    width: usize,
+    /// Package pin number of each bit, least significant first.
+    numbers: Vec<u32>,
+}
+
+#[derive(Serialize)]
+struct Manifest<'a> {
+    format: u32,
+    name: &'a str,
+    top: &'a str,
+    process: &'a str,
+    package: &'a str,
+    clock: Option<&'a str>,
+    pins: Vec<Pin>,
+}
+
+fn identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Source paths relative to the project root, with `/` separators.
+fn sources(dir: &Path, patterns: Option<&[String]>) -> Result<Vec<String>> {
+    let default = ["src/**/*.v".to_string(), "src/**/*.sv".to_string()];
+    // Not `canonicalize`: its `\\?\` paths on Windows do not work as glob patterns.
+    let root = std::path::absolute(dir)?;
+    let mut found = BTreeSet::new();
+    for pattern in patterns.unwrap_or(&default) {
+        ensure!(!pattern.split(['/', '\\']).any(|part| part == ".."), "sources must stay inside the project");
+        let full = format!("{}/{pattern}", glob::Pattern::escape(&root.to_string_lossy()));
+        for path in glob::glob(&full)? {
+            let path = path?;
+            let relative = path
+                .strip_prefix(&root)
+                .map_err(|_| anyhow!("source {} is outside the project", path.display()))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            // Names end up in a Yosys script, so keep them boring.
+            ensure!(
+                relative.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c)),
+                "unsupported characters in file name: {relative}"
+            );
+            found.insert(relative);
+        }
+    }
+    ensure!(!found.is_empty(), "no Verilog sources found (looked for src/**/*.v and *.sv)");
+    Ok(found.into_iter().collect())
+}
+
+/// `3` or `"10..17"` / `"17..10"`; the first number is the least significant bit.
+fn pin_numbers(value: &toml::Value) -> Result<Vec<u32>> {
+    let parse = |s: &str| s.trim().parse::<u32>().map_err(|_| anyhow!("bad pin number {s:?}"));
+    match value {
+        toml::Value::Integer(n) => Ok(vec![u32::try_from(*n)?]),
+        toml::Value::String(s) => match s.split_once("..") {
+            Some((a, b)) => {
+                let (a, b) = (parse(a)?, parse(b)?);
+                ensure!(a.abs_diff(b) < 256, "pin range {s} is too large");
+                Ok(if a <= b { (a..=b).collect() } else { (b..=a).rev().collect() })
+            }
+            None => Ok(vec![parse(s)?]),
+        },
+        toml::Value::Array(list) => Ok(list.iter().map(pin_numbers).collect::<Result<Vec<_>>>()?.concat()),
+        other => bail!("bad pin value {other}"),
+    }
+}
+
+/// Matches the `[pins]` table against the ports of the synthesized top module.
+fn map_pins(config: &Config, ports: &serde_json::Map<String, Value>, limit: u32) -> Result<Vec<Pin>> {
+    let mut table: BTreeMap<&str, &toml::Value> = BTreeMap::new();
+    for (key, value) in &config.pins {
+        // `out[7:0]` is accepted as a spelling of `out`.
+        let name = key.split('[').next().unwrap_or(key).trim();
+        ensure!(table.insert(name, value).is_none(), "pin {name} is listed twice");
+    }
+    let mut used = BTreeSet::new();
+    let mut pins = Vec::new();
+    for (name, port) in ports {
+        ensure!(identifier(name), "port name {name:?} is not supported");
+        let dir = match port["direction"].as_str() {
+            Some("input") => "input",
+            Some("output") => "output",
+            _ => bail!("port {name}: inout ports are not supported"),
+        };
+        let width = port["bits"].as_array().map_or(0, Vec::len);
+        ensure!((1..=64).contains(&width), "port {name}: width must be 1 to 64 bits");
+        let value = table.remove(name.as_str()).ok_or_else(|| anyhow!("port {name} is missing from [pins]"))?;
+        let numbers = pin_numbers(value).with_context(|| format!("pin {name}"))?;
+        ensure!(numbers.len() == width, "pin {name}: {width} bits but {} pin numbers", numbers.len());
+        for &n in &numbers {
+            ensure!((1..=limit).contains(&n), "pin {name}: {} has pins 1 to {limit}, not {n}", config.package);
+            ensure!(used.insert(n), "package pin {n} is used twice");
+        }
+        pins.push(Pin { name: name.clone(), dir, width, numbers });
+    }
+    if let Some(extra) = table.keys().next() {
+        bail!("[pins] lists {extra}, which is not a port of the top module");
+    }
+    if let Some(clock) = &config.clock {
+        ensure!(
+            pins.iter().any(|p| &p.name == clock && p.dir == "input" && p.width == 1),
+            "clock {clock} must be a 1-bit input port"
+        );
+    }
+    Ok(pins)
+}
+
+pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
+    let toml_text = std::fs::read_to_string(dir.join("chip.toml"))
+        .with_context(|| format!("cannot read {}", dir.join("chip.toml").display()))?;
+    let config: Config = toml::from_str(&toml_text).context("chip.toml")?;
+    let top = config.top.clone().unwrap_or_else(|| config.name.clone());
+    ensure!(identifier(&config.name), "name must be a plain identifier");
+    ensure!(identifier(&top), "top must be a module name");
+    ensure!(
+        PROCESSES.contains(&config.process.as_str()),
+        "unknown process {}; choose one of {}",
+        config.process,
+        PROCESSES.join(", ")
+    );
+    let Some(&(_, limit)) = PACKAGES.iter().find(|(n, _)| *n == config.package) else {
+        let names: Vec<_> = PACKAGES.iter().map(|p| p.0).collect();
+        bail!("unknown package {}; choose one of {}", config.package, names.join(", "));
+    };
+
+    let files = sources(dir, config.sources.as_deref())?;
+    let work = tempfile::tempdir()?;
+    for file in &files {
+        let target = work.path().join(file);
+        std::fs::create_dir_all(target.parent().context("bad source path")?)?;
+        std::fs::copy(dir.join(file), target)?;
+    }
+    let reads: String = files.iter().map(|f| format!("read_verilog -sv /work/{f}; ")).collect();
+    // Stop at word-level cells: no technology mapping.
+    let script = format!(
+        "{reads}hierarchy -check -top {top}; proc; flatten; tribuf; opt -nodffe -nosdff; memory_collect; clean; \
+         check -assert; write_json /work/netlist.json"
+    );
+    yosys::run(work.path(), &script)?;
+
+    let netlist: Value = serde_json::from_slice(&std::fs::read(work.path().join("netlist.json"))?)?;
+    let module = &netlist["modules"][&top];
+    let ports = module["ports"].as_object().context("top module has no ports")?;
+    for (name, cell) in module["cells"].as_object().into_iter().flatten() {
+        let kind = cell["type"].as_str().unwrap_or("?");
+        ensure!(CELLS.contains(&kind), "cell {name}: {kind} is not supported by the game");
+    }
+    let manifest = Manifest {
+        format: 1,
+        name: &config.name,
+        top: &top,
+        process: &config.process,
+        package: &config.package,
+        clock: config.clock.as_deref(),
+        pins: map_pins(&config, ports, limit)?,
+    };
+    // Only the top module is simulated; drop the rest to keep the file small.
+    let trimmed = serde_json::json!({ "modules": { top.as_str(): module } });
+
+    let path = output.unwrap_or_else(|| dir.join(format!("{}.chip", config.name)));
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
+    let options = zip::write::SimpleFileOptions::default();
+    let mut add = |name: &str, data: &[u8]| -> Result<()> {
+        zip.start_file(name, options)?;
+        zip.write_all(data)?;
+        Ok(())
+    };
+    add("manifest.json", &serde_json::to_vec(&manifest)?)?;
+    add("netlist.json", &serde_json::to_vec(&trimmed)?)?;
+    add("chip.toml", toml_text.as_bytes())?;
+    for file in &files {
+        add(file, &std::fs::read(dir.join(file))?)?;
+    }
+    zip.finish()?;
+    Ok(path)
+}
+
+pub fn create(name: &str) -> Result<()> {
+    ensure!(identifier(name), "name must be a plain identifier");
+    let dir = Path::new(name);
+    ensure!(!dir.exists(), "{name} already exists");
+    std::fs::create_dir_all(dir.join("src"))?;
+    std::fs::write(
+        dir.join("chip.toml"),
+        format!(
+            "name = \"{name}\"\ntop = \"{name}\"\nprocess = \"28nm\"\npackage = \"DIP40\"\nclock = \"clk\"\n\n\
+             [pins]\nclk = 1\nrst = 2\nout = \"10..13\"\n"
+        ),
+    )?;
+    std::fs::write(
+        dir.join(format!("src/{name}.v")),
+        format!(
+            "// A 4-bit counter that advances about once a second.\n\
+             module {name}(input clk, input rst, output [3:0] out);\n    reg [31:0] count = 0;\n    \
+             always @(posedge clk)\n        if (rst) count <= 0;\n        else count <= count + 1;\n    \
+             assign out = count[19:16];\nendmodule\n"
+        ),
+    )?;
+    println!("created {name}/ - build it with: chipc build {name}");
+    Ok(())
+}

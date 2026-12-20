@@ -1,0 +1,10 @@
+name = "counter"
+top = "counter"
+process = "28nm"
+package = "DIP40"
+clock = "clk"
+
+[pins]
+clk = 1
+rst = 2
+out = "10..13"

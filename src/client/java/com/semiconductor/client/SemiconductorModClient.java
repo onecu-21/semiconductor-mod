@@ -1,0 +1,26 @@
+package com.semiconductor.client;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+
+import com.semiconductor.net.Payloads;
+
+public class SemiconductorModClient implements ClientModInitializer {
+	@Override
+	public void onInitializeClient() {
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenTerminal.TYPE, (payload, context) ->
+				context.client().setScreenAndShow(new TerminalScreen(payload.pos())));
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.UploadResult.TYPE, (payload, context) -> {
+			if (context.client().gui.screen() instanceof TerminalScreen screen) {
+				screen.result(payload.ok(), payload.message());
+			}
+		});
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.BoardView.TYPE, (payload, context) -> {
+			if (context.client().gui.screen() instanceof BoardScreen screen && screen.pos().equals(payload.pos())) {
+				screen.update(payload);
+			} else if (payload.open()) {
+				context.client().setScreenAndShow(new BoardScreen(payload));
+			}
+		});
+	}
+}
