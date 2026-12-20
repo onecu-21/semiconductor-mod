@@ -45,6 +45,20 @@ git clone https://github.com/onecu-21/semiconductor-mod
 cd semiconductor-mod && cargo install --path tool
 ```
 
+## Design guide: ask Codex or Claude Code
+
+You do not need to know Verilog. Open [Codex](https://openai.com/codex/) or
+[Claude Code](https://claude.com/claude-code) in an empty folder, with `chipc`
+installed, and paste:
+
+```text
+Read https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/DESIGN.md
+and make me a chip for the Minecraft semiconductor mod that does: <what you want>.
+Build it with chipc, then tell me how to connect it in the game.
+```
+
+The rules it follows are in [DESIGN.md](DESIGN.md).
+
 ## From Verilog to redstone
 
 ```sh
@@ -204,7 +218,7 @@ Add `cycles = 30000` to chip.toml to run at exactly that many cycles per tick
 
 - one clock, rising edge only; no derived or gated clocks
 - no `inout`, latches or combinational loops
-- signals up to 64 bits; memories up to 1 Mbit in total
+- signals up to 64 bits; memories up to 8 Mbit in total
 - memory reads through a clocked process become a register after the memory
 - at most 20,000 word-level cells per chip and per board
 - testbench constructs (`#10`, `$display`) have no effect on the chip

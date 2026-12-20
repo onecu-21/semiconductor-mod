@@ -44,6 +44,19 @@ git clone https://github.com/onecu-21/semiconductor-mod
 cd semiconductor-mod && cargo install --path tool
 ```
 
+## 설계 가이드: Codex나 Claude Code에게 물어보기
+
+Verilog를 몰라도 됩니다. `chipc`를 설치하고, 빈 폴더에서 [Codex](https://openai.com/codex/)나
+[Claude Code](https://claude.com/claude-code)를 연 다음 아래를 붙여 넣습니다.
+
+```text
+https://raw.githubusercontent.com/onecu-21/semiconductor-mod/main/DESIGN.md 를 읽고
+마인크래프트 반도체 모드용으로 이런 칩을 만들어 줘: <원하는 것>.
+chipc로 빌드하고, 게임에서 어떻게 연결하는지 알려 줘.
+```
+
+AI가 따르는 규칙은 [DESIGN.md](DESIGN.md)에 있습니다(영어).
+
 ## Verilog에서 레드스톤까지
 
 ```sh
@@ -194,7 +207,7 @@ chip.toml에 `cycles = 30000`을 넣으면 (칩이 그만큼 빠를 때) 틱당 
 
 - 클럭 하나, 상승 에지만 지원. 파생 클럭·게이트 클럭 불가
 - `inout`, 래치, 조합 루프 불가
-- 신호는 최대 64비트, 메모리는 합계 1Mbit까지
+- 신호는 최대 64비트, 메모리는 합계 8Mbit까지
 - 클럭 블록에서 읽는 메모리는 메모리 뒤의 레지스터가 됩니다
 - 칩당, 기판당 워드 레벨 셀 20,000개까지
 - 테스트벤치 구문(`#10`, `$display`)은 칩에 반영되지 않습니다
