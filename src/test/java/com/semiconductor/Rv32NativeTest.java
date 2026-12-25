@@ -84,6 +84,12 @@ class Rv32NativeTest {
 	}
 
 	@Test
+	void supervisorBootAndSerialAgree() {
+		byte[] image = SimulationTest.chip("sv32").firmware().program();
+		compare(Rv32.sv32(image, "", 4 << 20), Rv32.sv32(image, "", 4 << 20), 4, "Sv32");
+	}
+
+	@Test
 	void randomProgramsAgree() {
 		for (int seed = 0; seed < 500; seed++) {
 			var random = new Random(seed);

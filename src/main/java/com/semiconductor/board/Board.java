@@ -112,6 +112,27 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		circuit.settle();
 	}
 
+	/** A dedicated point-to-point link selects the CPU's physical memory. */
+	private static Map<Integer, Long> memoryLinks(BoardDesign design, Map<Integer, ChipFile> files) {
+		Map<Integer, Long> ram = new HashMap<>();
+		for (var net : Drc.nets(design)) {
+			for (var pin : net) {
+				ChipFile memory = files.get(pin.slot());
+				if (memory.dramBytes() == 0) continue;
+				if (net.size() != 2 || design.connectors().stream().anyMatch(c -> net.contains(c.pin())))
+					throw new SimException("DRAM needs a dedicated connection to one Sv32 CPU");
+				var other = net.get(0).equals(pin) ? net.get(1) : net.get(0);
+				var firmware = files.get(other.slot()).firmware();
+				if (firmware == null || !firmware.sv32() || !design.pin(other).orElseThrow().name().equals("dram"))
+					throw new SimException("connect DRAM to the dram pin of an Sv32 CPU");
+				ram.put(other.slot(), memory.dramBytes());
+			}
+		}
+		if (ram.size() != files.values().stream().filter(f -> f.dramBytes() > 0).count())
+			throw new SimException("unconnected DRAM");
+		return ram;
+	}
+
 	public static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library) {
 		List<Problem> problems = Drc.check(design);
 		for (Problem problem : problems) {
@@ -156,6 +177,7 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			}
 		}
 
+		var ram = memoryLinks(design, files);
 		// What drives each chip input bit: a chip output, a connector or nothing.
 		Map<Integer, Integer> driver = new HashMap<>();
 		List<Netlist.Port> ports = new ArrayList<>();
@@ -269,11 +291,22 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 				}
 			}
 			int base = processors.size() * 2;
-			Rv32 core = firmware.linux() ? Rv32.linux(firmware.program(), firmware.commandLine(), firmware.ramBytes())
-					: new Rv32(firmware.program(), firmware.ramBytes());
-			if (firmware.data() != null) core.load(firmware.dataAddress(), firmware.data());
+			Rv32 core;
+			if (firmware.sv32()) {
+				Long bytes = ram.get(placed.slot());
+				if (bytes == null) throw new SimException("Sv32 CPU needs a DRAM chip on its dram pin");
+				if (firmware.program().length > bytes / 2) throw new SimException("DRAM must fit twice the supervisor image");
+				if (firmware.data() != null && firmware.program().length + (long) firmware.data().length + 65536 + 4095 > bytes)
+					throw new SimException("DRAM cannot fit the supervisor image and initrd");
+				core = Rv32.sv32(firmware.program(), firmware.commandLine(), bytes, firmware.data());
+			} else if (firmware.console()) {
+				core = Rv32.linux(firmware.program(), firmware.commandLine(), firmware.ramBytes());
+			} else {
+				core = new Rv32(firmware.program(), firmware.ramBytes());
+			}
+			if (!firmware.sv32() && firmware.data() != null) core.load(firmware.dataAddress(), firmware.data());
 			core.accelerate();
-			processors.add(new Cpu(core, firmware.linux() ? new Terminal() : null, inputs.size() + base, outputs.size() + base, displays));
+			processors.add(new Cpu(core, firmware.console() ? new Terminal() : null, inputs.size() + base, outputs.size() + base, displays));
 		}
 		Netlist linked = new Netlist(ports, cells, init);
 		int[] clocks = {clock};

@@ -98,6 +98,27 @@ public class ServerTests {
 				.thenSucceed();
 	}
 
+	@GameTest(maxTicks = 100)
+	public void supervisorUsesExternalDram(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "sv32");
+		Network.issue(player, chip("dram"));
+		int item = find(player, Content.CHIP_ITEM);
+		helper.assertTrue(item >= 0, "DRAM was not issued");
+		bench.act(player, BoardAction.PLACE, item, 1, 0, 0);
+		bench.act(player, BoardAction.WIRE, pin(bench, "dram"), 1 << 8, 0, 0);
+		helper.setBlock(BENCH.east(), Content.DISPLAY);
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "screen"), 0, BoardDesign.WIDE_DISPLAY_WIDTH);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(bench.powered(), "Sv32 board did not start");
+		DisplayBlockEntity display = helper.getBlockEntity(BENCH.east(), DisplayBlockEntity.class);
+		// First row of the S in the boot message, then the > prompt on the second line.
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(display.pixel(1, 0) != display.pixel(0, 0)
+						&& display.pixel(0, 8) != display.pixel(3, 8), "Sv32 prompt missing"))
+				.thenSucceed();
+	}
+
 	/** Runs a board twice, so it gets more than the default 20 ticks. */
 	@GameTest(maxTicks = 100)
 	public void rv32FirmwareDrivesDisplayAndRedstone(GameTestHelper helper) {

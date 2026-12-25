@@ -35,8 +35,8 @@ final class Rv32Native {
 	/** 16 MiB. */
 	private static final int TRIAL_PAGES = 256;
 
-	/** One choice for bare chips and one for Linux chips, made with the first program of each kind. */
-	private static final CompletableFuture<?>[] CHOICES = new CompletableFuture<?>[2];
+	/** One choice per CPU kind, made with the first program of each kind. */
+	private static final CompletableFuture<?>[] CHOICES = new CompletableFuture<?>[3];
 
 	private final MethodHandle run;
 
@@ -45,14 +45,13 @@ final class Rv32Native {
 	}
 
 	static void prepare(Rv32 cpu) {
-		int kind = cpu.system ? 1 : 0;
+		int kind = cpu.kind();
 		synchronized (CHOICES) {
 			if (CHOICES[kind] != null) return;
 			long[] state = cpu.state();
 			long bytes = cpu.words * 4L;
-			boolean system = cpu.system;
 			try {
-				CHOICES[kind] = CompletableFuture.supplyAsync(() -> choose(state, bytes, system), Aot.COMPILER).exceptionally(failure -> {
+				CHOICES[kind] = CompletableFuture.supplyAsync(() -> choose(state, bytes, kind), Aot.COMPILER).exceptionally(failure -> {
 					LOG.log(System.Logger.Level.WARNING, "Running RV32 on the JVM", failure);
 					return null;
 				});
@@ -62,24 +61,24 @@ final class Rv32Native {
 		}
 	}
 
-	private static CompletableFuture<?> choice(boolean system) {
+	private static CompletableFuture<?> choice(int kind) {
 		synchronized (CHOICES) {
-			return CHOICES[system ? 1 : 0];
+			return CHOICES[kind];
 		}
 	}
 
-	static Rv32Native ready(boolean system) {
-		var choice = choice(system);
+	static Rv32Native ready(int kind) {
+		var choice = choice(kind);
 		return choice == null ? null : (Rv32Native) choice.getNow(null);
 	}
 
-	static Rv32Native await(boolean system) {
-		var choice = choice(system);
+	static Rv32Native await(int kind) {
+		var choice = choice(kind);
 		return choice == null ? null : (Rv32Native) choice.join();
 	}
 
 	/** Runs the program from its start on Java and on every candidate, and keeps the fastest that agrees. */
-	private static Rv32Native choose(long[] state, long bytes, boolean system) {
+	private static Rv32Native choose(long[] state, long bytes, int kind) {
 		String source;
 		try (var in = Rv32Native.class.getResourceAsStream("/semiconductor/rv32.c")) {
 			source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -101,7 +100,7 @@ final class Rv32Native {
 			else if (candidates.stream().noneMatch(c -> c.name.startsWith(words.getFirst()))) missing.add(words.getFirst());
 		}
 		if (candidates.isEmpty()) return null;
-		Rv32 reference = trial(state, bytes, system);
+		Rv32 reference = trial(state, bytes, kind);
 		time(reference);
 		long[] expected = reference.state();
 		byte[] output = reference.drain();
@@ -109,7 +108,7 @@ final class Rv32Native {
 			Collections.rotate(candidates, 1);
 			for (var it = candidates.iterator(); it.hasNext();) {
 				Candidate candidate = it.next();
-				Rv32 cpu = trial(state, bytes, system);
+				Rv32 cpu = trial(state, bytes, kind);
 				cpu.use(candidate.code);
 				candidate.times[round] = time(cpu);
 				if (!Arrays.equals(expected, cpu.state()) || !Arrays.equals(output, cpu.drain())) {
@@ -124,12 +123,12 @@ final class Rv32Native {
 			LOG.log(System.Logger.Level.INFO, candidate.name + " " + candidate.times[ROUNDS / 2] / 1000 + " us");
 			if (best == null || candidate.times[ROUNDS / 2] < best.times[ROUNDS / 2]) best = candidate;
 		}
-		LOG.log(System.Logger.Level.INFO, "Selected " + (best == null ? "JVM" : best.name) + " for " + (system ? "Linux" : "RV32IM") + " chips");
+		LOG.log(System.Logger.Level.INFO, "Selected " + (best == null ? "JVM" : best.name) + " for " + List.of("RV32IM", "Linux", "Sv32").get(kind) + " chips");
 		return best == null ? null : best.code;
 	}
 
-	private static Rv32 trial(long[] state, long bytes, boolean system) {
-		Rv32 cpu = Rv32.blank(bytes, system, state);
+	private static Rv32 trial(long[] state, long bytes, int kind) {
+		Rv32 cpu = Rv32.blank(bytes, kind, state);
 		// A program that fills its RAM must not fill the heap with the copies compared here.
 		cpu.maxPages = Math.min(cpu.maxPages, cpu.used + TRIAL_PAGES);
 		return cpu;
@@ -211,7 +210,7 @@ final class Rv32Native {
 	// The Cpu struct in rv32.c: three longs, 32 registers, then these ints and the serial buffers.
 	private static final int INTS = 24;
 	private static final int REST = INTS + 32 * 4;
-	private static final int BUFFERS = REST + 21 * 4;
+	private static final int BUFFERS = REST + 22 * 4;
 	private static final int INPUT_BYTES = 256;
 	private static final long SIZE = BUFFERS + INPUT_BYTES + Rv32.OUTPUT_BYTES * 2L;
 
@@ -224,9 +223,9 @@ final class Rv32Native {
 		int inputs = 0;
 		for (byte b : cpu.input) s.set(JAVA_BYTE, BUFFERS + inputs++, b);
 		int outputs = cpu.output.size();
-		int[] rest = {cpu.pc, cpu.stop.ordinal(), cpu.base, (int) memory.ram.byteSize(), cpu.system ? 1 : 0,
+		int[] rest = {cpu.pc, cpu.stop.ordinal(), cpu.base, (int) memory.ram.byteSize(), cpu.kind(),
 				cpu.mstatus, cpu.mie, cpu.mip, cpu.mtvec, cpu.mscratch, cpu.mepc, cpu.mcause, cpu.mtval,
-				cpu.mode, cpu.waiting ? 1 : 0, cpu.reservation, cpu.used, cpu.maxPages, inputs, 0, outputs};
+				cpu.mode, cpu.waiting ? 1 : 0, cpu.reservation, cpu.used, cpu.maxPages, inputs, 0, outputs, cpu.satp};
 		MemorySegment.copy(rest, 0, s, JAVA_INT, REST, rest.length);
 		int retired;
 		try {
@@ -253,6 +252,7 @@ final class Rv32Native {
 		cpu.waiting = rest[14] != 0;
 		cpu.reservation = rest[15];
 		cpu.used = rest[16];
+		cpu.satp = rest[21];
 		for (int i = rest[19]; i > 0; i--) cpu.input.poll();
 		for (int i = outputs; i < rest[20]; i++) cpu.output.write(s.get(JAVA_BYTE, BUFFERS + INPUT_BYTES + i));
 		return retired;

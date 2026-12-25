@@ -53,6 +53,9 @@ public final class Rv32 {
 	static final int OUTPUT_BYTES = 1 << 13;
 
 	final boolean system;
+	// A supervisor-only machine reuses the trap registers for their S-mode counterparts.
+	final boolean supervisor;
+	int satp;
 	final int base;
 	int mstatus, mie, mip, mtvec, mscratch, mepc, mcause, mtval;
 	int mode = 3;
@@ -98,15 +101,19 @@ public final class Rv32 {
 
 	/** For tests. Game ticks never wait here. */
 	public boolean awaitNative() {
-		return accelerated && Rv32Native.await(system) != null;
+		return accelerated && Rv32Native.await(kind()) != null;
 	}
 
 	void use(Rv32Native code) {
 		this.code = code;
 	}
 
-	static Rv32 blank(long bytes, boolean system, long[] state) {
-		Rv32 cpu = new Rv32(new byte[0], bytes, system);
+	int kind() {
+		return supervisor ? 2 : system ? 1 : 0;
+	}
+
+	static Rv32 blank(long bytes, int kind, long[] state) {
+		Rv32 cpu = new Rv32(new byte[0], bytes, kind != 0, kind == 2);
 		cpu.restore(state, 0);
 		return cpu;
 	}
@@ -137,7 +144,7 @@ public final class Rv32 {
 
 	/** A machine booting a NOMMU Linux image with its device tree at the top of RAM. */
 	public static Rv32 linux(byte[] kernel, String commandLine, long bytes) {
-		byte[] dtb = DeviceTree.build(bytes, commandLine);
+		byte[] dtb = DeviceTree.build(bytes, commandLine, false, 0, 0);
 		Rv32 cpu = new Rv32(kernel, bytes, true);
 		int tree = (int) (bytes - dtb.length - 256) & ~15;
 		if (tree < kernel.length) throw new IllegalArgumentException("kernel does not fit in RAM");
@@ -160,7 +167,33 @@ public final class Rv32 {
 		return bytes;
 	}
 
+	/** Direct S-mode entry, with physical memory supplied by a DRAM chip. */
+	public static Rv32 sv32(byte[] image, String commandLine, long bytes) {
+		return sv32(image, commandLine, bytes, null);
+	}
+
+	public static Rv32 sv32(byte[] image, String commandLine, long bytes, byte[] initrd) {
+		if (bytes < 4L << 20 || bytes > MAX_USED_BYTES) throw new IllegalArgumentException("invalid DRAM capacity");
+		int length = initrd == null ? 0 : initrd.length;
+		int start = ((int) bytes - 65536 - length) & ~4095;
+		if (start < image.length) throw new IllegalArgumentException("initrd does not fit in DRAM");
+		byte[] dtb = DeviceTree.build(bytes, commandLine, true, LINUX_BASE + start, length);
+		Rv32 cpu = new Rv32(image, bytes, true, true);
+		if (length > 0) cpu.load(LINUX_BASE + start, initrd);
+		int tree = (int) (bytes - dtb.length - 256) & ~15;
+		if (tree < image.length) throw new IllegalArgumentException("image does not fit in DRAM");
+		cpu.load(LINUX_BASE + tree, dtb);
+		cpu.x[11] = LINUX_BASE + tree;
+		return cpu;
+	}
+
 	private Rv32(byte[] image, long bytes, boolean system) {
+		this(image, bytes, system, false);
+	}
+
+	private Rv32(byte[] image, long bytes, boolean system, boolean supervisor) {
+		this.supervisor = supervisor;
+		if (supervisor) mode = 1;
 		this.system = system;
 		base = system ? LINUX_BASE : 0;
 		if (bytes < 4 || bytes > MAX_ADDRESS_BYTES || (bytes & 3) != 0 || image.length > bytes) {
@@ -238,7 +271,7 @@ public final class Rv32 {
 	}
 
 	private int header() {
-		return system ? HEADER + LINUX_HEADER : HEADER;
+		return system ? HEADER + LINUX_HEADER + (supervisor ? 1 : 0) : HEADER;
 	}
 
 	public void save(long[] state, int offset) {
@@ -255,6 +288,7 @@ public final class Rv32 {
 			state[at++] = mtime;
 			state[at++] = mtimecmp;
 			state[at] = cycle;
+			if (supervisor) state[at + 1] = Integer.toUnsignedLong(satp);
 		}
 		int at = offset + header();
 		for (int number = 0; number < pageCount(); number++) {
@@ -309,6 +343,7 @@ public final class Rv32 {
 			mtime = state[at++];
 			mtimecmp = state[at++];
 			cycle = state[at];
+			if (supervisor) satp = (int) state[at + 1];
 		}
 		int at = offset + header();
 		for (int n = 0; n < used; n++) {
@@ -323,7 +358,7 @@ public final class Rv32 {
 
 	/** Number of retired instructions. On a trap PC still points at the faulting instruction. */
 	public int run(int limit, long deadlineNanos) {
-		if (accelerated && code == null) code = Rv32Native.ready(system);
+		if (accelerated && code == null) code = Rv32Native.ready(kind());
 		if (code != null) {
 			if (memory == null) {
 				memory = Rv32Native.Memory.of(pages, words * 4L);
@@ -344,7 +379,7 @@ public final class Rv32 {
 				// Sleeping costs nothing: jump to the timer if it fires within this tick.
 				timer();
 				if ((mip & mie) == 0) {
-					if (mtimecmp == 0 || mtimecmp > end || (mie & 0x80) == 0) break;
+					if (mtimecmp == 0 || mtimecmp > end || (mie & (supervisor ? 32 : 128)) == 0) break;
 					mtime = mtimecmp;
 					continue;
 				}
@@ -363,12 +398,14 @@ public final class Rv32 {
 	}
 
 	private void timer() {
-		if (mtimecmp != 0 && Long.compareUnsigned(mtime, mtimecmp) >= 0) mip |= 0x80;
-		else mip &= ~0x80;
+		int mask = supervisor ? 32 : 128;
+		if (mtimecmp != 0 && Long.compareUnsigned(mtime, mtimecmp) >= 0) mip |= mask;
+		else mip &= ~mask;
 	}
 
 	boolean interrupting() {
 		timer();
+		if (supervisor) return (mip & mie & 32) != 0 && (mode == 0 || (mstatus & 2) != 0);
 		return (mip & mie & 0x80) != 0 && (mode < 3 || (mstatus & 8) != 0);
 	}
 
@@ -377,6 +414,12 @@ public final class Rv32 {
 		mcause = cause;
 		mepc = at;
 		mtval = value;
+		if (supervisor) {
+			mstatus = (mstatus & ~0x122) | (mstatus & 2) << 4 | mode << 8;
+			mode = 1;
+			waiting = false;
+			return (mtvec & ~3) + (cause < 0 && (mtvec & 3) == 1 ? (cause & 31) * 4 : 0);
+		}
 		// MPIE = MIE, MPP = the mode left behind, MIE = 0.
 		mstatus = (mstatus & ~0x1888) | ((mstatus & 8) << 4) | (mode << 11);
 		mode = 3;
@@ -385,6 +428,10 @@ public final class Rv32 {
 	}
 
 	int readCsr(int number) {
+		if (supervisor) {
+			if (number == 0x180) return satp;
+			if (number >= 0x100 && number <= 0x144) number += 0x200;
+		}
 		return switch (number) {
 			case 0x300 -> mstatus;
 			case 0x301 -> 0x40101101; // RV32 IMA, U mode
@@ -404,6 +451,11 @@ public final class Rv32 {
 	}
 
 	void writeCsr(int number, int value) {
+		if (supervisor) {
+			if (number == 0x180) satp = value;
+			if (number < 0x100 || number > 0x144) return;
+			number += 0x200;
+		}
 		switch (number) {
 			case 0x300 -> mstatus = value;
 			case 0x304 -> mie = value;

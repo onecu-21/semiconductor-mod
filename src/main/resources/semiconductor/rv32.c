@@ -15,18 +15,35 @@ typedef struct {
     u64 mtime, mtimecmp, cycle;
     u32 x[32], pc, stop, base, size, system;
     u32 mstatus, mie, mip, mtvec, mscratch, mepc, mcause, mtval, mode, waiting, reservation;
-    u32 used, pages, inputs, consumed, outputs;
+    u32 used, pages, inputs, consumed, outputs, satp;
     uint8_t input[256], output[OUTPUT_BYTES * 2];
 } Cpu;
 static i64 now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ll + t.tv_nsec; }
-static void timer(Cpu *c) { if (c->mtimecmp && c->mtime >= c->mtimecmp) c->mip |= 0x80; else c->mip &= ~0x80u; }
-static int interrupting(Cpu *c) { timer(c); return (c->mip & c->mie & 0x80) && (c->mode < 3 || (c->mstatus & 8)); }
+enum { SUPERVISOR = 2 };
+static void timer(Cpu *c) {
+    u32 mask = c->system == SUPERVISOR ? 32 : 128;
+    if (c->mtimecmp && c->mtime >= c->mtimecmp) c->mip |= mask; else c->mip &= ~mask;
+}
+static int interrupting(Cpu *c) {
+    timer(c);
+    if (c->system == SUPERVISOR) return (c->mip & c->mie & 32) && (!c->mode || (c->mstatus & 2));
+    return (c->mip & c->mie & 128) && (c->mode < 3 || (c->mstatus & 8));
+}
 static u32 trap(Cpu *c, u32 cause, u32 at, u32 value) {
     c->mcause = cause; c->mepc = at; c->mtval = value;
+    if (c->system == SUPERVISOR) {
+        c->mstatus = (c->mstatus & ~0x122u) | (c->mstatus & 2) << 4 | c->mode << 8;
+        c->mode = 1; c->waiting = 0;
+        return (c->mtvec & ~3u) + ((cause >> 31 && (c->mtvec & 3) == 1) ? (cause & 31) * 4 : 0);
+    }
     c->mstatus = (c->mstatus & ~0x1888u) | (c->mstatus & 8) << 4 | c->mode << 11;
     c->mode = 3; c->waiting = 0; return c->mtvec & ~3u;
 }
 static u32 rcsr(Cpu *c, u32 n) {
+    if (c->system == SUPERVISOR) {
+        if (n == 0x180) return c->satp;
+        if (n >= 0x100 && n <= 0x144) n += 0x200;
+    }
     switch (n) {
     case 0x300: return c->mstatus; case 0x301: return 0x40101101; case 0x304: return c->mie; case 0x305: return c->mtvec;
     case 0x340: return c->mscratch; case 0x341: return c->mepc; case 0x342: return c->mcause; case 0x343: return c->mtval;
@@ -34,6 +51,11 @@ static u32 rcsr(Cpu *c, u32 n) {
     case 0xc81: return c->mtime >> 32; default: return 0; }
 }
 static void wcsr(Cpu *c, u32 n, u32 v) {
+    if (c->system == SUPERVISOR) {
+        if (n == 0x180) c->satp = v;
+        if (n < 0x100 || n > 0x144) return;
+        n += 0x200;
+    }
     switch (n) {
     case 0x300: c->mstatus = v; break; case 0x304: c->mie = v; break; case 0x305: c->mtvec = v; break;
     case 0x340: c->mscratch = v; break; case 0x341: c->mepc = v; break; case 0x342: c->mcause = v; break;
@@ -53,6 +75,23 @@ static void dwrite(Cpu *c, u32 a, u32 v) {
     case 0x11004004: c->mtimecmp = (c->mtimecmp & 0xffffffffull) | (u64)v << 32; break;
     case 0x11100000: if (v == 0x5555 || v == 0x7777) c->stop = POWER_OFF; break; }
 }
+// Single-hart SBI v0.2. Keep in sync with Sv32.sbi.
+static void sbi(Cpu *c) {
+    u32 ext = c->x[17], fn = c->x[16], arg = c->x[10], error = 0, value = 0;
+    if (ext == 1) dwrite(c, 0x10000000, arg);
+    else if (ext == 2) error = c->consumed == c->inputs ? UINT32_MAX : dread(c, 0x10000000);
+    else if (ext == 8) c->stop = POWER_OFF;
+    else if (!ext || (ext == 0x54494d45 && !fn)) {
+        c->mtimecmp = (u64)c->x[11] << 32 | arg;
+        c->mip &= ~32u;
+    } else if (ext == 0x10 && fn <= 6) {
+        if (!fn) value = 2;
+        if (fn == 3 && (arg == 0x10 || arg == 0x54494d45)) value = 1;
+    } else error = (u32)-2;
+    c->x[10] = error;
+    if (ext > 8) c->x[11] = value;
+}
+
 // RAM is reserved whole, and the kernel backs it on first use. Pages of 64 KiB are counted
 // here so that a chip cannot exceed its share and saving can skip the rest.
 static inline int touch(Cpu *c, uint8_t *touched, u32 page) {
@@ -61,6 +100,33 @@ static inline int touch(Cpu *c, uint8_t *touched, u32 page) {
     c->used++;
     return touched[page] = 1;
 }
+// Keep the uncached page walk in sync with Sv32.java. All PTE accesses are physical.
+static u32 sv32(Cpu *c, uint8_t *ram, u32 va, u32 access) {
+    u32 ppn = c->satp & 0x3fffff;
+    for (int shift = 22; shift >= 12; shift -= 10) {
+        if (ppn >= 1u << 20) return UINT32_MAX;
+        u32 offset = ((ppn << 12) | ((va >> shift & 1023) << 2)) - c->base;
+        if (offset >= c->size) return UINT32_MAX;
+        u32 entry;
+        memcpy(&entry, ram + offset, 4);
+        if (!(entry & 1) || (entry & 6) == 4) return UINT32_MAX;
+        ppn = entry >> 10;
+        if (!(entry & 10)) {
+            if (entry & 0xd0) return UINT32_MAX;
+            continue;
+        }
+        if (ppn >= 1u << 20 || (shift == 22 && (ppn & 1023))) return UINT32_MAX;
+        if (entry & 16) {
+            if (c->mode && (access == 8 || !(c->mstatus & (1u << 18)))) return UINT32_MAX;
+        } else if (!c->mode) return UINT32_MAX;
+        if (!(entry & access) && !(access == 2 && (c->mstatus & (1u << 19)) && (entry & 8))) return UINT32_MAX;
+        u32 updated = entry | 64 | (access == 4 ? 128 : 0);
+        if (updated != entry) memcpy(ram + offset, &updated, 4);
+        return (ppn << 12) | (va & ((1u << shift) - 1));
+    }
+    return UINT32_MAX;
+}
+
 // Linux x86-64 SysV. Each invocation owns a bounded cache, so CPUs never share
 // writable code or need locks. Unsupported hosts and denied RX mappings interpret.
 #if defined(__linux__) && defined(__x86_64__) && !defined(RV32_NO_JIT)
@@ -191,7 +257,7 @@ static inline i32 dispatch(Trace *cache, Cpu *c, uint8_t *ram, uint8_t *touched,
 
 static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint8_t *touched, i32 limit, i64 deadline, const int system) {
     if (c->stop) return 0;
-    u32 ip = c->pc, base = c->base, bytes = c->size, fault = 0, reason = ILLEGAL; i32 retired = 0;
+    u32 ip = c->pc, base = c->base, bytes = c->size, fault = 0, reason = ILLEGAL, exception = 0; i32 retired = 0;
     u32 *r = c->x;
 #ifdef RV32_JIT
     Trace cache[SLOTS] = {0};
@@ -199,10 +265,13 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
     while (retired < limit) {
         if (!(retired & 255)) {
             if (now() - deadline >= 0) { reason = RUNNING; break; }
-            if (system) { c->mtime++; if (interrupting(c)) ip = trap(c, 0x80000007u, ip, 0); }
+            if (system) { c->mtime++; if (interrupting(c)) ip = trap(c, system == SUPERVISOR ? 0x80000005u : 0x80000007u, ip, 0); }
         }
-        u32 at = ip - base;
-        if (at >= bytes) { reason = FETCH; break; }
+        int paged = system == SUPERVISOR && (c->satp >> 31);
+        u32 physical = paged ? sv32(c, ram, ip, 8) : ip;
+        if (paged && physical == UINT32_MAX) { exception = 12; fault = ip; break; }
+        u32 at = physical - base;
+        if (at >= bytes) { reason = FETCH; if (system == SUPERVISOR) fault = ip; break; }
         u32 ins;
         memcpy(&ins, ram + at, 4);
         u32 next = ip + 4, rd = ins >> 7 & 31, f = ins >> 12 & 7;
@@ -243,10 +312,13 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
                 case 6: v = a | b; break; default: v = a & b; } } break; }
         case 0x03: {
             if (f > 2 && f != 4 && f != 5) goto stop;
-            u32 ad = a + imm, w = 1u << (f & 3), o = ad - base;
+            u32 ad = a + imm, w = 1u << (f & 3), va = ad;
+            if (system == SUPERVISOR && (ad & (w - 1))) { exception = 4; fault = va; goto stop; }
+            if (paged && (ad = sv32(c, ram, va, 2)) == UINT32_MAX) { exception = 13; fault = va; goto stop; }
+            u32 o = ad - base;
             if (!system && (ad & (w - 1))) { reason = MISALIGNED; goto stop; }
             if (o >= bytes || o + w > bytes) {
-                if (!system || (ad & (w - 1)) || ad < 0x10000000 || ad >= 0x12000000) { reason = LOADF; fault = ad; goto stop; }
+                if (!system || (ad & (w - 1)) || ad < 0x10000000 || ad >= 0x12000000) { reason = LOADF; fault = va; goto stop; }
                 v = dread(c, ad);
                 if (f == 0) v = (int8_t)v; else if (f == 1) v = (int16_t)v; else if (f == 4) v &= 255; else if (f == 5) v &= 65535;
                 break;
@@ -259,21 +331,28 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
             default: { uint16_t h; memcpy(&h, ram + o, 2); v = h; } } break; }
         case 0x23: {
             if (f > 2) goto stop;
-            u32 ad = a + (((i32)ins >> 25) << 5 | rd), w = 1u << f, o = ad - base;
+            u32 ad = a + (((i32)ins >> 25) << 5 | rd), w = 1u << f, va = ad;
+            if (system == SUPERVISOR && (ad & (w - 1))) { exception = 6; fault = va; goto stop; }
+            if (paged && (ad = sv32(c, ram, va, 4)) == UINT32_MAX) { exception = 15; fault = va; goto stop; }
+            u32 o = ad - base;
             if (!system && (ad & (w - 1))) { reason = MISALIGNED; goto stop; }
             if (o >= bytes || o + w > bytes) {
-                if (!system || (ad & (w - 1)) || ad < 0x10000000 || ad >= 0x12000000) { reason = STOREF; fault = ad; goto stop; }
+                if (!system || (ad & (w - 1)) || ad < 0x10000000 || ad >= 0x12000000) { reason = STOREF; fault = va; goto stop; }
                 dwrite(c, ad, b); if (c->stop) limit = retired + 1;
             } else {
-                if (!touch(c, touched, o >> 16) || (system && !touch(c, touched, (o + w - 1) >> 16))) { reason = STOREF; fault = ad; goto stop; }
+                if (!touch(c, touched, o >> 16) || (system && !touch(c, touched, (o + w - 1) >> 16))) { reason = STOREF; fault = va; goto stop; }
                 switch (f) { case 0: ram[o] = b; break; case 1: memcpy(ram + o, &b, 2); break; default: memcpy(ram + o, &b, 4); }
                 if (ad == 0xbffe8) limit = retired + 1;
             }
             rd = 0; break; }
         case 0x2f: {
             if (!system || f != 2) goto stop;
-            u32 op = ins >> 27, o = a - base;
-            if ((a & 3) || o >= bytes || !touch(c, touched, o >> 16)) { reason = STOREF; fault = a; goto stop; }
+            u32 op = ins >> 27, va = a;
+            if (paged && (a = sv32(c, ram, va, op == 2 ? 2 : 4)) == UINT32_MAX) {
+                exception = op == 2 ? 13 : 15; fault = va; goto stop;
+            }
+            u32 o = a - base;
+            if ((a & 3) || o >= bytes || !touch(c, touched, o >> 16)) { reason = STOREF; fault = va; goto stop; }
             u32 *p = (u32 *)(ram + o), old = *p; v = old;
             switch (op) {
             case 2: c->reservation = a; break;
@@ -283,6 +362,22 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
             case 24: *p = old < b ? old : b; break; case 28: *p = old > b ? old : b; break; default: goto stop; } break; }
         case 0x0f: if (f && !(system && f == 1)) goto stop; rd = 0; break;
         case 0x73:
+            if (system == SUPERVISOR) {
+                if (c->mode == 1 && ins == 0x73) {
+                    sbi(c);
+                    if (c->stop || interrupting(c)) limit = retired + 1;
+                    rd = 0; break;
+                }
+                if (f && (ins >> 28 & 3) > c->mode) goto stop;
+                if (c->mode == 1 && (ins & 0xfe007fff) == 0x12000073) { rd = 0; break; }
+                if (c->mode == 1 && ins == 0x10200073) {
+                    next = c->mepc; c->mode = c->mstatus >> 8 & 1;
+                    c->mstatus = (c->mstatus & ~0x122u) | (c->mstatus & 32) >> 4 | 32;
+                    if (interrupting(c)) limit = retired + 1;
+                    rd = 0; break;
+                }
+                if (ins == 0x30200073 || (!c->mode && ins == 0x10500073)) goto stop;
+            }
             if (system && f) {
                 if (f == 4) goto stop;
                 u32 n = ins >> 20, o = f > 4 ? ins >> 15 & 31 : a; v = rcsr(c, n);
@@ -305,7 +400,7 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
         r[rd] = v; r[0] = 0;
         retired++;
 #ifdef RV32_JIT
-        if (next < ip && ((ins & 127) == 0x63 || (ins & 127) == 0x6f)) {
+        if (!paged && next < ip && ((ins & 127) == 0x63 || (ins & 127) == 0x6f)) {
             // Stop before the next timer/deadline poll, even on a partial final batch.
             i32 budget = -retired & 255;
             if (budget > limit - retired) budget = limit - retired;
@@ -323,7 +418,7 @@ stop:
     if (retired < limit && reason) {
         if (system) {
             static const u32 cause[] = {0, 0, 3, 2, 1, 5, 7, 0};
-            ip = trap(c, reason == ECALL ? (c->mode == 3 ? 11 : 8) : cause[reason], ip, fault);
+            ip = trap(c, exception ? exception : reason == ECALL ? 8 + c->mode : cause[reason], ip, fault);
             retired++; // so that a trap loop reaches the limit
         } else c->stop = reason;
     }
@@ -333,6 +428,7 @@ stop:
 }
 static __attribute__((noinline)) i32 bare(Cpu *c, uint8_t *m, uint8_t *t, i32 l, i64 d) { return loop(c, m, t, l, d, 0); }
 static __attribute__((noinline)) i32 privileged(Cpu *c, uint8_t *m, uint8_t *t, i32 l, i64 d) { return loop(c, m, t, l, d, 1); }
+static __attribute__((noinline)) i32 supervisor(Cpu *c, uint8_t *m, uint8_t *t, i32 l, i64 d) { return loop(c, m, t, l, d, SUPERVISOR); }
 i32 rv32_run(Cpu *c, uint8_t *ram, uint8_t *touched, i32 limit, i64 nanos) {
     i64 deadline = now() + nanos;
     if (!c->system) return bare(c, ram, touched, limit, deadline);
@@ -340,10 +436,10 @@ i32 rv32_run(Cpu *c, uint8_t *ram, uint8_t *touched, i32 limit, i64 nanos) {
     while (total < limit && !c->stop) {
         if (c->waiting) {
             timer(c);
-            if (!(c->mip & c->mie)) { if (!c->mtimecmp || c->mtimecmp > end || !(c->mie & 0x80)) break; c->mtime = c->mtimecmp; continue; }
+            if (!(c->mip & c->mie)) { if (!c->mtimecmp || c->mtimecmp > end || !(c->mie & (c->system == SUPERVISOR ? 32 : 128))) break; c->mtime = c->mtimecmp; continue; }
             c->waiting = 0;
         }
-        total += privileged(c, ram, touched, limit - total, deadline);
+        total += (c->system == SUPERVISOR ? supervisor : privileged)(c, ram, touched, limit - total, deadline);
         if (now() - deadline >= 0) break;
     }
     if (c->mtime < end) c->mtime = end;

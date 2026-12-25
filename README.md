@@ -158,6 +158,8 @@ A chip can be nothing but a table of bytes, up to 8 MiB, with no Verilog:
 
 ```toml
 name = "video"
+Build a separate [Sv32 CPU and DRAM](examples/sv32/README.md) and connect their `dram` pins on the PCB. The example firmware stores a line of keyboard input in a virtual page and reads it back. The [Sv32 Linux example](examples/sv32-linux/README.md) boots BusyBox on the same DRAM.
+
 process = "28nm"
 package = "BGA256"
 

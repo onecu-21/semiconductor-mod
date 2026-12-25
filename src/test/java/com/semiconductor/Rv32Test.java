@@ -3,6 +3,7 @@ package com.semiconductor;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -11,6 +12,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.semiconductor.board.Board;
+import com.semiconductor.board.Terminal;
+import com.semiconductor.world.Keys;
 import com.semiconductor.board.BoardDesign;
 import com.semiconductor.board.BoardDesign.Connector;
 import com.semiconductor.board.BoardDesign.PinRef;
@@ -93,6 +96,89 @@ class Rv32Test {
 
 	private static PinRef pin(ChipFile file, int slot, String name) {
 		return new PinRef(slot, file.spec().pins().stream().map(ChipSpec.Pin::name).toList().indexOf(name));
+	}
+
+	private static String screen(Terminal terminal) {
+		long[] cells = new long[Terminal.STATE_SIZE];
+		terminal.save(cells, 0);
+		StringBuilder text = new StringBuilder();
+		for (int i = 0; i < Terminal.ROWS * Terminal.COLS; i++) {
+			text.append((char) (cells[i / 2] >>> ((i & 1) * 32) & 255));
+			if ((i + 1) % Terminal.COLS == 0) text.append('\n');
+		}
+		return text.toString();
+	}
+
+	/** The GPL kernel and root filesystem are built locally, outside the test fixtures. */
+	@Test
+	void linuxSv32Shell() throws java.io.IOException {
+		var path = java.nio.file.Path.of("examples/sv32-linux/LinuxSv32.chip");
+		org.junit.jupiter.api.Assumptions.assumeTrue(java.nio.file.Files.isRegularFile(path));
+		var cpu = ChipFile.read(java.nio.file.Files.readAllBytes(path));
+		var dram = SimulationTest.chip("dram");
+		var design = BoardDesign.EMPTY.withChip(0, cpu.spec()).withChip(1, dram.spec())
+				.withWire(pin(cpu, 0, "dram"), pin(dram, 1, "dram"))
+				.withConnector(0, new Connector(0, pin(cpu, 0, "keys"), 0, 64))
+				.withConnector(1, new Connector(1, pin(cpu, 0, "screen"), 0, 41));
+		var board = Board.link(design, spec -> spec.equals(cpu.spec()) ? cpu : dram);
+		var machine = board.processors().getFirst();
+		if (Boolean.getBoolean("semiconductor.aot")) assertTrue(machine.core().awaitNative());
+		int[][] frames = {new int[65536]};
+		String keys = "uname -r;cat /proc/cpuinfo\r";
+		int sent = 0;
+		boolean ready = false;
+		for (int tick = 0; tick < 500; tick++) {
+			long pressed = 0;
+			if (ready && sent < keys.length() && tick % 2 == 0) {
+				char ch = keys.charAt(sent++);
+				int key = switch (ch) {
+					case ' ' -> Keys.SPACE;
+					case '-' -> Keys.MINUS;
+					case '/' -> Keys.SLASH;
+					case ';' -> Keys.SEMICOLON;
+					case '\r' -> Keys.ENTER;
+					default -> ch - 'a';
+				};
+				pressed = 1L << key;
+			}
+			board.circuit().setInput(0, pressed);
+			board.runProcessors(frames, System.nanoTime() + 40_000_000);
+			String text = screen(machine.console());
+			ready |= text.contains("sv32 #");
+			if (sent == keys.length() && text.contains("6.1.196") && text.matches("(?s).*mmu +: sv32.*")) {
+				System.out.println(text);
+				return;
+			}
+		}
+		org.junit.jupiter.api.Assertions.fail(screen(machine.console()));
+	}
+
+	@Test
+	void externalDramAndSv32() {
+		ChipFile cpu = SimulationTest.chip("sv32");
+		ChipFile dram = SimulationTest.chip("dram");
+		var parts = BoardDesign.EMPTY.withChip(0, cpu.spec()).withChip(1, dram.spec());
+		java.util.function.Function<ChipSpec, ChipFile> library = spec -> spec.equals(cpu.spec()) ? cpu : dram;
+		assertThrows(SimException.class, () -> Board.link(parts, library));
+		var design = parts.withWire(pin(cpu, 0, "dram"), pin(dram, 1, "dram"));
+		assertThrows(SimException.class, () -> Board.link(design.withChip(2, cpu.spec())
+				.withWire(pin(cpu, 2, "dram"), pin(dram, 1, "dram")), library));
+		var board = Board.link(design, library);
+		var core = board.processors().getFirst().core();
+		assertEquals(1000, core.run(1000, deadline()));
+		assertEquals("Sv32 DRAM ready\r\n> ", new String(core.drain(), java.nio.charset.StandardCharsets.US_ASCII));
+		assertEquals(0x20000cc7, core.word(0x80002000));
+		assertThrows(IllegalArgumentException.class, () -> core.word(0x84000000));
+		var restored = Board.link(design, library);
+		restored.loadState(board.saveState());
+		var other = restored.processors().getFirst().core();
+		other.type(new byte[]{65});
+		other.run(200, deadline());
+		assertArrayEquals(new byte[]{65}, other.drain());
+		assertEquals(65, other.word(0x80003000));
+		other.type(new byte[]{13});
+		other.run(200, deadline());
+		assertEquals("\r\nA\r\n> ", new String(other.drain(), java.nio.charset.StandardCharsets.US_ASCII));
 	}
 
 	@Test

@@ -1,0 +1,9 @@
+name = "DRAM64"
+process = "3nm"
+package = "DIP8"
+
+[dram]
+ram = 64
+
+[pins]
+dram = 1

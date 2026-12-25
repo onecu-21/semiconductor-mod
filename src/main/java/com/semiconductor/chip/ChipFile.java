@@ -23,19 +23,19 @@ import com.semiconductor.sim.SimException;
  * A validated {@code .chip} file. Nothing in it is trusted: the spec is derived
  * from the netlist here, and the netlist must compile.
  */
-public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware) {
+public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long dramBytes) {
 	/**
 	 * What a processor runs. An RV32IM chip has a program at address 0 and optional data
-	 * higher up. A Linux chip has a kernel as its program and a command line instead of data.
+	 * higher up. Console chips carry a command line. Sv32 gets its RAM from the board.
 	 */
-	public record Firmware(byte[] program, byte[] data, int dataAddress, long ramBytes, String commandLine) {
-		public boolean linux() {
+	public record Firmware(byte[] program, byte[] data, int dataAddress, long ramBytes, String commandLine, boolean sv32) {
+		public boolean console() {
 			return commandLine != null;
 		}
 	}
 
 	public ChipFile(ChipSpec spec, Netlist netlist) {
-		this(spec, netlist, null);
+		this(spec, netlist, null, 0);
 	}
 
 	// Firmware chips have a fixed interface. Never take CPU wiring from an uploaded netlist.
@@ -105,29 +105,42 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware) {
 		ChipPackage chipPackage = ChipPackage.of(manifest.get("package").getAsString());
 		if (format == 2) {
 			String top = manifest.get("top").getAsString();
-			boolean linux = top.equals("linux");
-			if (!linux && !top.equals("rv32im") || json != null || rom != null || program == null || program.length < 4
-					|| (linux ? blob != null : program.length > Rv32.IMAGE_LIMIT)) {
+			if (top.equals("dram")) {
+				long mib = manifest.get("ram").getAsLong();
+				if (mib < 4 || mib > 256 || program != null || blob != null || json != null || rom != null) {
+					throw new SimException("DRAM needs 4 to 256 MiB and no firmware");
+				}
+				var pins = List.of(new ChipSpec.Pin("dram", false, 1, false));
+				var net = new Netlist(List.of(new Netlist.Port("dram", false, new int[]{2})), List.of(), java.util.Map.of());
+				var chip = packaged(manifest, hash, name, process, chipPackage, pins, net, null, 1024 * mib, process.maxCycles * 10);
+				return new ChipFile(chip.spec(), net, null, mib << 20);
+			}
+			boolean sv32 = top.equals("sv32");
+			boolean console = top.equals("linux") || sv32;
+			if (!console && !top.equals("rv32im") || json != null || rom != null || program == null || program.length < 4
+					|| (console ? !sv32 && blob != null : program.length > Rv32.IMAGE_LIMIT)) {
 				throw new SimException("invalid processor firmware");
 			}
 			List<Netlist.Port> ports = new ArrayList<>();
 			int next = 2;
-			for (var pin : CPU_PINS) {
+			var pins = new ArrayList<>(CPU_PINS);
+			if (sv32) pins.add(new ChipSpec.Pin("dram", true, 1, false));
+			for (var pin : pins) {
 				ports.add(new Netlist.Port(pin.name(), pin.input(), IntStream.range(next, next + pin.width()).toArray()));
 				next += pin.width();
 			}
-			if (next - 2 > chipPackage.pins) throw new SimException("RV32IM needs 117 pins");
+			if (next - 2 > chipPackage.pins) throw new SimException(top + " needs " + (next - 2) + " pins");
 			long ram = manifest.has("ram") ? manifest.get("ram").getAsLong() : 1;
 			if (ram < 1 || ram > Rv32.MAX_ADDRESS_BYTES >> 20) throw new SimException("RV32IM RAM is 1 to 2048 MiB");
 			ram <<= 20;
 			String commandLine = null;
-			if (linux) {
-				if (ram > Rv32.MAX_USED_BYTES || program.length > ram / 2) throw new SimException("Linux needs RAM of twice the kernel, up to 256 MiB");
+			if (console) {
+				if (!sv32 && (ram > Rv32.MAX_USED_BYTES || program.length > ram / 2)) throw new SimException("Linux needs RAM of twice the kernel, up to 256 MiB");
 				commandLine = manifest.get("cmdline").getAsString();
 				if (!commandLine.matches("[ -~]{0,512}")) throw new SimException("bad kernel command line");
 			}
 			long address = 0;
-			if (blob != null) {
+			if (!sv32 && blob != null) {
 				address = manifest.get("data_address").getAsLong();
 				if ((address & 3) != 0 || address < Rv32.MEMORY_BYTES || address + blob.length > ram) {
 					throw new SimException("RV32IM data must lie above the first MiB and inside RAM");
@@ -137,8 +150,8 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware) {
 			long gates = 16_000 + (program.length + (blob == null ? 0L : blob.length)) / 8;
 			// An instruction is cheaper to simulate than a circuit's cycle; the time budget still applies.
 			int cycles = process.maxCycles * 10;
-			return packaged(manifest, hash, name, process, chipPackage, CPU_PINS,
-					new Netlist(ports, List.of(), java.util.Map.of()), new Firmware(program, blob, (int) address, ram, commandLine), gates, cycles);
+			return packaged(manifest, hash, name, process, chipPackage, List.copyOf(pins),
+					new Netlist(ports, List.of(), java.util.Map.of()), new Firmware(program, blob, (int) address, sv32 ? 0 : ram, commandLine, sv32), gates, cycles);
 		}
 		if (json == null || program != null || blob != null) throw new SimException("invalid circuit chip");
 		Netlist netlist = Netlist.parse(json, manifest.get("top").getAsString()).withRom(rom);
@@ -180,7 +193,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware) {
 		}
 		int cost = (int) Math.min(Integer.MAX_VALUE, chipPackage.cost + (gates * process.cost + 999) / 1000);
 		ChipSpec spec = new ChipSpec(hash, name, process.id, chipPackage.id, pins, firmware == null ? netlist.cells().size() : 1, area, cycles, cost);
-		return new ChipFile(spec, netlist, firmware);
+		return new ChipFile(spec, netlist, firmware, 0);
 	}
 
 	private static String hash(byte[] data) {

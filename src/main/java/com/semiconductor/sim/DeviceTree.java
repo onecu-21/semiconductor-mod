@@ -18,15 +18,15 @@ final class DeviceTree {
 	private DeviceTree() {
 	}
 
-	static byte[] build(long ramBytes, String commandLine) {
+	static byte[] build(long ramBytes, String commandLine, boolean sv32, int initrd, int length) {
 		try {
-			return new DeviceTree().machine(ramBytes, commandLine);
+			return new DeviceTree().machine(ramBytes, commandLine, sv32, initrd, length);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
 	}
 
-	private byte[] machine(long ramBytes, String commandLine) throws IOException {
+	private byte[] machine(long ramBytes, String commandLine, boolean sv32, int initrd, int length) throws IOException {
 		begin("");
 		cells("#address-cells", 1);
 		cells("#size-cells", 1);
@@ -34,6 +34,10 @@ final class DeviceTree {
 		text("model", "Semiconductor RV32IMA");
 		begin("chosen");
 		text("bootargs", commandLine);
+		if (length > 0) {
+			cells("linux,initrd-start", initrd);
+			cells("linux,initrd-end", initrd + length);
+		}
 		text("stdout-path", "/soc/serial@10000000");
 		end();
 		begin("memory@80000000");
@@ -50,7 +54,7 @@ final class DeviceTree {
 		text("status", "okay");
 		text("compatible", "riscv");
 		text("riscv,isa", "rv32ima_zicsr_zifencei");
-		text("mmu-type", "riscv,none");
+		text("mmu-type", sv32 ? "riscv,sv32" : "riscv,none");
 		begin("interrupt-controller");
 		cells("#interrupt-cells", 1);
 		property("interrupt-controller", new byte[0]);

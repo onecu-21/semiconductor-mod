@@ -32,8 +32,24 @@ struct Config {
     rom: Option<Image>,
     rv32im: Option<Processor>,
     linux: Option<Linux>,
+    sv32: Option<Supervisor>,
+    dram: Option<Dram>,
     /// Run at exactly this many cycles per tick, if the chip is that fast.
     cycles: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Supervisor {
+    file: String,
+    initrd: Option<String>,
+    cmdline: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dram {
+    ram: u32,
 }
 
 /// An RV32IM processor: a flat program at address 0, its RAM and optional data.
@@ -199,7 +215,28 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         bail!("unknown package {}; choose one of {}", config.package, names.join(", "));
     };
 
-    ensure!(config.rv32im.is_none() || config.linux.is_none(), "choose either [rv32im] or [linux]");
+    let devices = [config.rv32im.is_some(), config.linux.is_some(), config.sv32.is_some(), config.dram.is_some()];
+    ensure!(devices.iter().filter(|&&v| v).count() <= 1, "choose one processor or DRAM");
+    if let Some(dram) = &config.dram {
+        ensure!((4..=256).contains(&dram.ram), "DRAM needs 4 to 256 MiB");
+        return build_processor(dir, output, &config, "dram", serde_json::json!({"ram": dram.ram}),
+            toml_text, limit, vec![]);
+    }
+    if let Some(cpu) = &config.sv32 {
+        let image = std::fs::read(dir.join(&cpu.file)).with_context(|| format!("cannot read {}", cpu.file))?;
+        ensure!((4..=8 << 20).contains(&image.len()), "invalid supervisor image size");
+        let cmdline = cpu.cmdline.as_deref().unwrap_or("console=ttyS0");
+        ensure!(cmdline.len() <= 512 && cmdline.bytes().all(|b| (b' '..=b'~').contains(&b)), "bad cmdline");
+        let mut images = vec![("program.bin", image)];
+        if let Some(path) = &cpu.initrd {
+            let initrd = std::fs::read(dir.join(path)).with_context(|| format!("cannot read {path}"))?;
+            ensure!(!initrd.is_empty() && initrd.len() + images[0].1.len() <= 31 << 20,
+                "provide a nonempty initrd and keep the unpacked image pair under 31 MiB");
+            images.push(("data.bin", initrd));
+        }
+        return build_processor(dir, output, &config, "sv32", serde_json::json!({"cmdline": cmdline}),
+            toml_text, limit, images);
+    }
     if let Some(linux) = &config.linux {
         let kernel = std::fs::read(dir.join(&linux.kernel)).with_context(|| format!("cannot read {}", linux.kernel))?;
         // The RISC-V boot image header has this magic at offset 56.
@@ -304,6 +341,12 @@ fn build_processor(
         ("screen", "output", 41), ("status", "output", 4),
     ] {
         ports.insert(name.into(), serde_json::json!({"direction": direction, "bits": vec![0; width]}));
+    }
+    if top == "dram" {
+        ports.clear();
+        ports.insert("dram".into(), serde_json::json!({"direction": "output", "bits": [0]}));
+    } else if top == "sv32" {
+        ports.insert("dram".into(), serde_json::json!({"direction": "input", "bits": [0]}));
     }
     let mut manifest = serde_json::to_value(Manifest {
         format: 2,

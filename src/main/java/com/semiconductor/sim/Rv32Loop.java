@@ -37,6 +37,7 @@ final class Rv32Loop implements Rv32.Loop {
 		int[] r = cpu.x;
 		int base = cpu.base;
 		boolean system = cpu.system;
+		int trapCause = -1;
 		int fault = 0; // mtval of a trap
 		int[][] mem = cpu.pages;
 		int[] code = null;
@@ -50,11 +51,19 @@ final class Rv32Loop implements Rv32.Loop {
 				}
 				if (system) {
 					cpu.mtime++;
-					if (cpu.interrupting()) ip = cpu.trap(0x80000007, ip, 0);
+					if (cpu.interrupting()) ip = cpu.trap(cpu.supervisor ? 0x80000005 : 0x80000007, ip, 0);
 				}
 			}
-			int at = ip - base >>> 2;
+			boolean paged = cpu.supervisor && cpu.satp < 0;
+			int physical = paged ? Sv32.translate(cpu, ip, Sv32.EXEC) : ip;
+			if (paged && physical == -1) {
+				trapCause = 12;
+				fault = ip;
+				break;
+			}
+			int at = physical - base >>> 2;
 			if (at >= size) {
+				if (cpu.supervisor) fault = ip;
 				reason = Rv32.Stop.FETCH_FAULT;
 				break execute;
 			}
@@ -129,6 +138,20 @@ final class Rv32Loop implements Rv32.Loop {
 					int addr = a + (store ? (ins >> 25 << 5) | rd : imm);
 					int width = 1 << (f & 3);
 					boolean split = (addr & (width - 1)) != 0;
+					int virtual = addr;
+					if (split && cpu.supervisor) {
+						trapCause = store ? 6 : 4;
+						fault = virtual;
+						break execute;
+					}
+					if (paged) {
+						addr = Sv32.translate(cpu, addr, store ? Sv32.WRITE : Sv32.READ);
+						if (addr == -1) {
+							trapCause = store ? 15 : 13;
+							fault = virtual;
+							break execute;
+						}
+					}
 					if (split && !system) {
 						reason = Rv32.Stop.MISALIGNED;
 						break execute;
@@ -138,7 +161,7 @@ final class Rv32Loop implements Rv32.Loop {
 					if (index >= size || split && (addr + width - 1 - base >>> 2) >= size) {
 						if (!system || split || !Rv32.device(addr)) {
 							reason = store ? Rv32.Stop.STORE_FAULT : Rv32.Stop.LOAD_FAULT;
-							fault = addr;
+							fault = virtual;
 							break execute;
 						}
 						if (store) {
@@ -153,7 +176,7 @@ final class Rv32Loop implements Rv32.Loop {
 						if (split) {
 							if (!cpu.writeBytes(addr, width, b)) {
 								reason = Rv32.Stop.STORE_FAULT;
-								fault = addr;
+								fault = virtual;
 								break execute;
 							}
 						} else {
@@ -164,7 +187,7 @@ final class Rv32Loop implements Rv32.Loop {
 								page = cpu.page(index >>> Rv32.PAGE_BITS);
 								if (page == null) {
 									reason = Rv32.Stop.STORE_FAULT;
-									fault = addr;
+									fault = virtual;
 									break execute;
 								}
 							}
@@ -192,16 +215,25 @@ final class Rv32Loop implements Rv32.Loop {
 				case 0x2f -> { // A: the only core, so a cpu.reservation lasts until the next SC
 					if (!system || f != 2) break execute;
 					int op = ins >>> 27;
+					int virtual = a;
+					if (paged) {
+						a = Sv32.translate(cpu, a, op == 2 ? Sv32.READ : Sv32.WRITE);
+						if (a == -1) {
+							trapCause = op == 2 ? 13 : 15;
+							fault = virtual;
+							break execute;
+						}
+					}
 					int index = a - base >>> 2;
 					if ((a & 3) != 0 || index >= size) {
 						reason = Rv32.Stop.STORE_FAULT;
-						fault = a;
+						fault = virtual;
 						break execute;
 					}
 					int[] page = cpu.page(index >>> Rv32.PAGE_BITS);
 					if (page == null) {
 						reason = Rv32.Stop.STORE_FAULT;
-						fault = a;
+						fault = virtual;
 						break execute;
 					}
 					int slot = index & Rv32.PAGE_WORDS - 1;
@@ -226,6 +258,28 @@ final class Rv32Loop implements Rv32.Loop {
 				}
 				case 0x73 -> {
 					int number = ins >>> 20;
+					if (cpu.supervisor) {
+						if (cpu.mode == 1 && ins == 0x73) {
+							Sv32.sbi(cpu);
+							if (cpu.stop != Rv32.Stop.RUNNING || cpu.interrupting()) limit = retired + 1;
+							rd = value = 0;
+							break;
+						}
+						if (f != 0 && ((number >>> 8 & 3) > cpu.mode)) break execute;
+						if (cpu.mode == 1 && (ins & 0xfe007fff) == 0x12000073) {
+							rd = value = 0;
+							break;
+						}
+						if (cpu.mode == 1 && ins == 0x10200073) {
+							next = cpu.mepc;
+							cpu.mode = cpu.mstatus >>> 8 & 1;
+							cpu.mstatus = (cpu.mstatus & ~0x122) | (cpu.mstatus & 32) >>> 4 | 32;
+							if (cpu.interrupting()) limit = retired + 1;
+							rd = value = 0;
+							break;
+						}
+						if (ins == 0x30200073 || cpu.mode == 0 && ins == 0x10500073) break execute;
+					}
 					if (system && f != 0) {
 						if (f == 4) break execute;
 						int operand = f > 4 ? ins >>> 15 & 31 : a;
@@ -275,10 +329,10 @@ final class Rv32Loop implements Rv32.Loop {
 					case BREAKPOINT -> 3;
 					case LOAD_FAULT -> 5;
 					case STORE_FAULT -> 7;
-					case ECALL -> cpu.mode == 3 ? 11 : 8;
+					case ECALL -> 8 + cpu.mode;
 					default -> 0;
 				};
-				ip = cpu.trap(cause, ip, fault);
+				ip = cpu.trap(trapCause < 0 ? cause : trapCause, ip, fault);
 				retired++; // so that a trap loop reaches the limit
 			} else {
 				cpu.stop = reason;

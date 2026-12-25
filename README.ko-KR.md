@@ -148,6 +148,8 @@ Verilog 없이 바이트 표만 담은 칩을 만들 수 있습니다(최대 8 M
 
 ```toml
 name = "video"
+[외장 DRAM과 Sv32 CPU](examples/sv32/README.md)를 따로 제작해 PCB에서 연결할 수도 있습니다. 예제 펌웨어로 가상 메모리에 한 줄을 저장하고 다시 읽을 수 있습니다. [Sv32 Linux 부팅](examples/sv32-linux/README.md)도 지원합니다.
+
 process = "28nm"
 package = "BGA256"
 

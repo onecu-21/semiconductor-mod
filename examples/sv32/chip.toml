@@ -1,0 +1,14 @@
+name = "Sv32"
+process = "3nm"
+package = "QFP144"
+
+[sv32]
+file = "boot.bin"
+
+[pins]
+gpio_in = "1..4"
+gpio_out = "5..8"
+keys = "9..72"
+screen = "73..113"
+status = "114..117"
+dram = 118
