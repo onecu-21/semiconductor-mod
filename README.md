@@ -252,5 +252,6 @@ like Doom.
 
 ## License
 
-[WTFPL](LICENSE). The `chipc` binary embeds [Yosys](https://github.com/YosysHQ/yosys)
+[WTFPL](LICENSE), except [`examples/doom`](examples/doom), which is
+[GPL-2.0-or-later](examples/doom/LICENSE). The `chipc` binary embeds [Yosys](https://github.com/YosysHQ/yosys)
 (ISC) as built by [YoWASP](https://yowasp.org/).

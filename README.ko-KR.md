@@ -239,5 +239,6 @@ Doom 같은 것을 돌리기 위한 성능 작업.
 
 ## 라이선스
 
-[WTFPL](LICENSE). `chipc` 실행 파일에는 [YoWASP](https://yowasp.org/)가 빌드한
+[WTFPL](LICENSE). 단, [`examples/doom`](examples/doom)은 WTFPL이 아니라
+[GPL-2.0-or-later](examples/doom/LICENSE)입니다. `chipc` 실행 파일에는 [YoWASP](https://yowasp.org/)가 빌드한
 [Yosys](https://github.com/YosysHQ/yosys)(ISC)가 들어 있습니다.
