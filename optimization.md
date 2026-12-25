@@ -1,6 +1,6 @@
 # 성능 최적화 이력
 
-모드 버전은 각 커밋의 `gradle.properties`를 기준으로 했다. 태그가 없는 커밋은 당시 버전을 적고 태그가 없음을 표시했다. 아래 여섯 커밋에서 `tool/Cargo.toml`의 `chipc` 버전은 모두 0.1.0이다.
+모드 버전은 각 커밋의 `gradle.properties`를 기준으로 했다. 태그가 없는 커밋은 당시 버전을 적고 태그가 없음을 표시했다. 아래 일곱 커밋에서 `tool/Cargo.toml`의 `chipc` 버전은 모두 0.1.0이다.
 
 ## 버전과 커밋별 변경
 
@@ -12,6 +12,7 @@
 | v0.8.0 | [`2ad3faa`](https://github.com/onecu-21/semiconductor-mod/commit/2ad3faac76ef632b5d2fd1977c6eab8d35b0104f) | 기판을 JVM 바이트코드로 컴파일 | 3nm 최대 1,000,000사이클/틱, 설계별 상한 설정 |
 | v0.8.1 | [`de1f8c8`](https://github.com/onecu-21/semiconductor-mod/commit/de1f8c814cc5a755b0548098504c89dcb5c51eca) | Windows 설치 시 PATH 등록. 실행 성능 변경 없음 | 유지 |
 | 0.8.1 · 태그 없음 | [`75f1200`](https://github.com/onecu-21/semiconductor-mod/commit/75f1200a3bc2339278e2dbd66d46024e0052deb4) | 설계 가이드와 README 수정. 실행 성능 변경 없음 | 유지 |
+| v0.9.0 | [`7e58f24`](https://github.com/onecu-21/semiconductor-mod/commit/7e58f24) | 레지스터·RAM·화면 처리 개선, 선택형 네이티브 백엔드(기본 꺼짐) | 유지 |
 
 시간 예산은 기판 하나가 한 번에 실행할 수 있는 시간이고, 사이클 상한은 게임이 허용하는 최대 작업량이다. 따라서 예산을 20ms에서 40ms로 늘리거나 상한을 10배 높였다고 해서 초당 처리량도 같은 비율로 늘었다고 볼 수는 없다. 과거 커밋은 동일한 조건에서 측정한 비교 수치가 없어 구현 변화만 기록했다.
 
@@ -38,9 +39,7 @@
 - `Jit`은 예상 바이트코드 크기 6,000바이트를 기준으로 메서드를 나눈다. 조각 수가 2,000개를 넘으면 인터프리터로 실행한다.
 - `chip.toml`의 `cycles`로 공정·패키지·논리 깊이로 계산한 틱당 사이클 수를 더 낮게 지정할 수 있다.
 
-## 미출시 · `75f1200` 이후 변경
-
-**버전 미정.** 아래 변경과 측정값은 v0.8.1 릴리스에 포함되지 않는다.
+## v0.9.0 · `7e58f24` · 실행 최적화와 네이티브 백엔드
 
 - [Circuit.java](src/main/java/com/semiconductor/sim/Circuit.java)에서 뒤쪽 레지스터가 클럭 직전의 값을 읽어야 하는 경우에만 임시 배열을 거친다. RAM 쓰기는 레지스터 갱신 전에 처리한다.
 - [Jit.java](src/main/java/com/semiconductor/sim/Jit.java)에서 RAM 쓰기 허용 신호처럼 한 비트가 반복되는 버스는 비트 추출 한 번과 마스크 연산으로 만든다.
@@ -85,4 +84,4 @@ Linux, Intel Core Ultra 5 125H, OpenJDK 25.0.5.1, GCC 14.2.0, Clang 19.1.7. 각 
 ./gradlew aotBenchmark
 ```
 
-`aotTest`는 예제 회로 8개에서 입력 변경과 상태 복원을 거치며 출력과 메모리 값을 인터프리터와 비교한다. `aotBenchmark`는 후보별 시간과 선택 결과를 출력한다. 다음 릴리스에서는 미출시 항목에 실제 버전과 커밋 해시를 붙이고, 측정 환경이나 회로가 바뀌면 결과를 따로 기록한다.
+`aotTest`는 예제 회로 8개에서 입력 변경과 상태 복원을 거치며 출력과 메모리 값을 인터프리터와 비교한다. `aotBenchmark`는 후보별 시간과 선택 결과를 출력한다. 측정 환경이나 회로가 바뀌면 결과를 따로 기록한다.
