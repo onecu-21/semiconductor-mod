@@ -154,6 +154,19 @@ On Linux, install matching versions of `llvm-config`, Clang and `libLLVM.so`. Ad
 
 Existing Verilog chips work unchanged. A background worker lowers the validated board netlist to C and LLVM IR, then compiles it with LLVM ORC. The JVM runs the circuit during compilation and handles unsupported circuits or failed verification. Enable `-Dsemiconductor.aot=true` as well to race the verified LLVM kernel against the existing GCC and Clang candidates. RV32 processor acceleration uses the separate AOT option.
 
+### Embed LLVM IR at build time
+
+With JDK 25 and LLVM 19, place `chipc-llvm.jar` next to this version of `chipc` or set its path explicitly. The optional flag packages LLVM bitcode as `simulate.bc` alongside `netlist.json`.
+
+```sh
+./gradlew chipcLlvm
+export CHIPC_LLVM_JAR="$PWD/build/llvm/chipc-llvm.jar"
+chipc build examples/counter --llvm
+unzip -p examples/counter/counter.chip simulate.bc | llvm-dis -o -
+```
+
+With the JVM options above, a single unwired chip can use the verified module directly. A matching compiler receipt in `~/.cache/semiconductor/llvm` skips Clang. Other machines compare the module against locally generated bitcode and use the local result on mismatch. Boards with multiple chips or internal wires compile as a linked circuit. The helper supports one RAM and up to 8,192 slots. Use the normal build for RV32 firmware and standalone ROM or DRAM chips.
+
 ## RV32IM processor chips
 
 Run `chipc build examples/rv32` with the tool and mod built from this checkout. The [example](examples/rv32) runs a bare-metal RV32IM binary on the PCB with 4-bit GPIO, a 64-bit keyboard input and a 256×256 framebuffer. Wire `screen` directly to a 41-bit display connector. The [Doom example](examples/doom/README.md) builds on it; its instructions are in Korean and that directory is GPL-2.0-or-later. A [Linux chip](examples/linux/README.md) boots a NOMMU kernel to a shell (also in Korean). On Linux with GCC or Clang installed, the JVM option `-Dsemiconductor.aot=true` runs these chips faster.

@@ -18,7 +18,11 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew build
+      - run: ./gradlew build chipcLlvm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chipc-llvm
+          path: build/llvm/chipc-llvm.jar
       - uses: actions/upload-artifact@v4
         with:
           name: mod

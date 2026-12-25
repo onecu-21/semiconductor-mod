@@ -43,9 +43,9 @@ final class Aot {
 		this.batch = batch;
 	}
 
-	static void prepare(Netlist net, int[] clocks, Circuit.Builder builder, Circuit circuit) {
+	static void prepare(Netlist net, int[] clocks, Circuit.Builder builder, Circuit circuit, byte[] bitcode) {
 		boolean enabled = ENABLED || LLVM;
-		String key = enabled + fingerprint(net, clocks);
+		String key = (LLVM && bitcode != null ? "packaged" : Boolean.toString(enabled)) + fingerprint(net, clocks);
 		Code code;
 		synchronized (CACHE) {
 			code = CACHE.get(key);
@@ -57,7 +57,7 @@ final class Aot {
 				try {
 					int[] clockCopy = clocks.clone();
 					Jit.Kernel shared = circuit.kernel();
-					nativeCode = CompletableFuture.supplyAsync(() -> tune(net, clockCopy, shared), COMPILER)
+					nativeCode = CompletableFuture.supplyAsync(() -> tune(net, clockCopy, shared, bitcode), COMPILER)
 							.exceptionally(failure -> {
 								LOG.log(System.Logger.Level.WARNING, "Using JVM simulator", failure);
 								return null;
@@ -124,7 +124,7 @@ final class Aot {
 
 	private static final System.Logger LOG = System.getLogger(Aot.class.getName());
 
-	private static Aot tune(Netlist net, int[] clocks, Jit.Kernel shared) {
+	private static Aot tune(Netlist net, int[] clocks, Jit.Kernel shared, byte[] bitcode) {
 		// Build isolated state on the worker. No reads from the running board.
 		var b = new Circuit.Builder(net, clocks);
 		String source = NativeSource.generate(b);
@@ -165,7 +165,7 @@ final class Aot {
 		var candidates = new ArrayList<Candidate>();
 		var signature = FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
 		if (LLVM) {
-			MethodHandle batch = LlvmJit.compile(source, signature);
+			MethodHandle batch = LlvmJit.compile(source, bitcode, signature);
 			if (batch != null) candidates.add(new Candidate("LLVM ORC JIT", new Aot(batch), new long[7]));
 		}
 		if (ENABLED) {

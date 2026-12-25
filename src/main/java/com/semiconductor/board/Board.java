@@ -308,10 +308,32 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			core.accelerate();
 			processors.add(new Cpu(core, firmware.console() ? new Terminal() : null, inputs.size() + base, outputs.size() + base, displays));
 		}
+		// Preserve the packaged kernel's original slots, including unused inputs and the clock.
+		// Wiring chips together requires a new kernel for the entire linked circuit.
+		if (files.size() == 1 && design.wires().isEmpty()) {
+			ChipFile file = files.values().iterator().next();
+			if (file.bitcode() != null) {
+				var pins = file.spec().pins();
+				int[] clockBits = pins.stream().filter(ChipSpec.Pin::clock)
+						.flatMapToInt(p -> Arrays.stream(file.netlist().port(p.name()).bits())).toArray();
+				Circuit circuit = Circuit.packaged(file.netlist(), clockBits, file.bitcode(),
+						bindings(pins, inputs), bindings(pins, outputs));
+				return new Board(circuit, inputs, outputs, cycles, processors);
+			}
+		}
 		Netlist linked = new Netlist(ports, cells, init);
 		int[] clocks = {clock};
 		Circuit circuit = cells.isEmpty() ? Circuit.compile(linked, clocks) : Circuit.hybrid(linked, clocks);
 		return new Board(circuit, inputs, outputs, cycles, processors);
+	}
+
+	private static Circuit.Binding[] bindings(List<ChipSpec.Pin> pins, List<BoardDesign.Connector> connectors) {
+		return connectors.stream().map(c -> {
+			int pin = c.pin().pin();
+			boolean input = pins.get(pin).input();
+			int port = (int) pins.subList(0, pin).stream().filter(p -> p.input() == input).count();
+			return new Circuit.Binding(port, c.bit(), c.width());
+		}).toArray(Circuit.Binding[]::new);
 	}
 
 	private static int[] bits(Map<Integer, ChipFile> files, Map<Integer, Integer> offsets, BoardDesign.PinRef ref) {

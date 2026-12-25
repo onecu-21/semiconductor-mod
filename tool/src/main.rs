@@ -7,7 +7,7 @@ use std::path::PathBuf;
 const USAGE: &str = "chipc - build Verilog projects into .chip files
 
 USAGE:
-    chipc build [DIR] [-o FILE]    synthesize the project in DIR (default: .)
+    chipc build [DIR] [-o FILE] [--llvm]    synthesize Verilog and optionally embed LLVM bitcode
     chipc new NAME                 create an example project
     chipc --version";
 
@@ -24,9 +24,11 @@ fn run(args: Vec<String>) -> Result<()> {
         ["build", rest @ ..] => {
             let mut dir = PathBuf::from(".");
             let mut out = None;
+            let mut llvm = false;
             let mut rest = rest.iter();
             while let Some(&arg) = rest.next() {
                 match arg {
+                    "--llvm" => llvm = true,
                     "-o" | "--output" => match rest.next() {
                         Some(&path) => out = Some(PathBuf::from(path)),
                         None => bail!("-o needs a file name"),
@@ -35,7 +37,7 @@ fn run(args: Vec<String>) -> Result<()> {
                     _ => dir = PathBuf::from(arg),
                 }
             }
-            let path = project::build(&dir, out)?;
+            let path = project::build(&dir, out, llvm)?;
             println!("wrote {}", path.display());
             Ok(())
         }

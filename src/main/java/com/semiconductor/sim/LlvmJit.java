@@ -20,7 +20,7 @@ import static java.lang.foreign.ValueLayout.JAVA_LONG;
 /** Clang emits bitcode on a pipe. LLVM ORC owns one isolated JIT per cached circuit. */
 final class LlvmJit {
 	private static final System.Logger LOG = System.getLogger(LlvmJit.class.getName());
-	private static final int MAX_BITCODE = 16 << 20;
+	static final int MAX_BITCODE = 16 << 20;
 	// Discovery starts pipe workers, which must be able to enter this class immediately.
 	private static final class Holder {
 		static final LlvmJit INSTANCE = discover();
@@ -77,7 +77,7 @@ final class LlvmJit {
 	}
 
 	// Drain stdout concurrently so neither end of the pipe can stall the compiler worker.
-	private static byte[] pipe(byte[] input, int limit, String... args) throws IOException, InterruptedException {
+	static byte[] pipe(byte[] input, int limit, String... args) throws IOException, InterruptedException {
 		Process process = new ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.DISCARD).start();
 		byte[][] output = new byte[1][];
 		Thread writer = Thread.startVirtualThread(() -> {
@@ -109,12 +109,13 @@ final class LlvmJit {
 		}
 	}
 
-	static MethodHandle compile(String source, FunctionDescriptor signature) {
+	static MethodHandle compile(String source, byte[] supplied, FunctionDescriptor signature) {
 		LlvmJit jit = Holder.INSTANCE;
 		if (jit == null) return null;
 		try {
-			byte[] ir = pipe(source.getBytes(StandardCharsets.UTF_8), MAX_BITCODE, jit.clang.toString(),
-					"-x", "c", "-std=c11", "-ffreestanding", "-O3", "-march=native", "-emit-llvm", "-c", "-", "-o", "-");
+			byte[] ir = supplied != null ? ChipLlvm.verified(jit.clang, source, supplied)
+					: pipe(source.getBytes(StandardCharsets.UTF_8), MAX_BITCODE, jit.clang.toString(),
+							"-x", "c", "-std=c11", "-ffreestanding", "-O3", "-march=native", "-emit-llvm", "-c", "-", "-o", "-");
 			return jit.link(ir, signature);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();

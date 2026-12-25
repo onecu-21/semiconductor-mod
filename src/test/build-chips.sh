@@ -10,3 +10,7 @@ done
 for part in dram sv32; do
     ../../tool/target/release/chipc build "../../examples/$part" -o "resources/chips/$part.chip"
 done
+# Optional LLVM fixture requires ./gradlew chipcLlvm and matching LLVM/Clang.
+if [ -n "${CHIPC_LLVM_JAR:-}" ]; then
+    ../../tool/target/release/chipc build verilog/seq --llvm -o resources/chips/seq-llvm.chip
+fi

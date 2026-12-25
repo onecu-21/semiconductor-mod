@@ -237,7 +237,7 @@ done
 
 ## Verilog 회로용 LLVM ORC JIT · 2026-12-26
 
-`-Dsemiconductor.jit=true`를 켜면 chipc의 Yosys 합성 결과를 기판 단위로 연결한 뒤, 검증된 슬롯에서 [C 코드](src/main/java/com/semiconductor/sim/NativeSource.java)를 생성한다. [LlvmJit](src/main/java/com/semiconductor/sim/LlvmJit.java)는 Clang에 이 코드를 표준 입력으로 보내고 LLVM 비트코드를 받아 메모리에서 ORC LLJIT로 기계어를 만든다. 회로별 공유 라이브러리 파일을 만들지 않는다. 업로드한 칩에서 C나 LLVM 비트코드를 읽어 실행하는 경로는 없다.
+`-Dsemiconductor.jit=true`를 켜면 chipc의 Yosys 합성 결과를 기판 단위로 연결한 뒤, 검증된 슬롯에서 [C 코드](src/main/java/com/semiconductor/sim/NativeSource.java)를 생성한다. [LlvmJit](src/main/java/com/semiconductor/sim/LlvmJit.java)는 Clang에 이 코드를 표준 입력으로 보내고 LLVM 비트코드를 받아 메모리에서 ORC LLJIT로 기계어를 만든다. 회로별 공유 라이브러리 파일을 만들지 않는다. 기본 빌드에서는 로컬에서 생성한 코드만 실행한다.
 
 JVM에서 계산한 레지스터·RAM·화면과 결과를 대조하고 통과한 커널만 채택한다. 코드 캐시는 32개이며 같은 회로를 쓰는 기판도 가변 상태는 각각 갖는다. 기존 네이티브 경로와 같은 제한(슬롯 8,192개 이하, RAM·ROM 각각 최대 하나)을 적용한다. RV32 게스트 명령용 JIT와 독립적으로 동작한다.
 
@@ -254,3 +254,9 @@ Intel Core Ultra 5 125H, JDK 25, LLVM 19.1.7에서 세 작업을 순차 실행�
 ```sh
 ./gradlew llvmJitTest circuitBenchmark llvmJitBenchmark aotBenchmark --max-workers=1
 ```
+
+### LLVM 비트코드를 포함한 Verilog 칩
+
+`chipc build --llvm`은 모드와 같은 회로 코드 생성기를 사용해 `simulate.bc`를 담는다. 로컬 도구가 만든 C 소스, 호스트 아키텍처, Clang 경로와 수정 시각으로 캐시 키를 만들고 비트코드의 SHA-256을 로컬에 기록한다. 로컬 기록이 일치하거나 직접 재생성한 결과와 바이트 단위로 일치할 때만 업로드한 모듈을 ORC에 전달한다. 이 검사는 기계어를 실행하기 전에 끝난다.
+
+단일 칩의 핀 순서와 슬롯 배치를 유지하고 PCB 커넥터가 선택한 비트를 입출력 시 매핑한다. 여러 칩이나 내부 배선은 기판 단위로 다시 컴파일한다. 카운터 예제에서 로컬 기록을 사용한 경우와 비트코드 첫 바이트를 변조해 로컬 재생성을 유도한 경우 모두 65,536클록 뒤 출력이 1이었다. 앞 표는 실행 처리량이며 이 기능의 준비 시간 단축 효과는 따로 측정하지 않았다.

@@ -23,7 +23,7 @@ import com.semiconductor.sim.SimException;
  * A validated {@code .chip} file. Nothing in it is trusted: the spec is derived
  * from the netlist here, and the netlist must compile.
  */
-public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long dramBytes) {
+public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long dramBytes, byte[] bitcode) {
 	/**
 	 * What a processor runs. An RV32IM chip has a program at address 0 and optional data
 	 * higher up. Console chips carry a command line. Sv32 gets its RAM from the board.
@@ -35,7 +35,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 	}
 
 	public ChipFile(ChipSpec spec, Netlist netlist) {
-		this(spec, netlist, null, 0);
+		this(spec, netlist, null, 0, null);
 	}
 
 	// Firmware chips have a fixed interface. Never take CPU wiring from an uploaded netlist.
@@ -57,6 +57,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 		byte[] rom = null;
 		byte[] program = null;
 		byte[] blob = null;
+		byte[] bitcode = null;
 		int budget = MAX_UNPACKED;
 		try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
 			for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
@@ -73,6 +74,9 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 					blob = bytes;
 				} else if (entry.getName().equals("rom.bin")) {
 					rom = bytes;
+				} else if (entry.getName().equals("simulate.bc")) {
+					if (bitcode != null || bytes.length > 16 << 20) throw new SimException("invalid LLVM entry");
+					bitcode = bytes;
 				} else if (entry.getName().equals("netlist.json")) {
 					json = new String(bytes, StandardCharsets.UTF_8);
 				}
@@ -84,7 +88,11 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 			throw new SimException("not a .chip file");
 		}
 		try {
-			return read(JsonParser.parseString(manifest).getAsJsonObject(), json, rom, program, blob, hash(data));
+			ChipFile chip = read(JsonParser.parseString(manifest).getAsJsonObject(), json, rom, program, blob, hash(data));
+			if (bitcode == null) return chip;
+			if (chip.firmware != null || chip.dramBytes != 0 || rom != null)
+				throw new SimException("LLVM bitcode requires a Verilog chip");
+			return new ChipFile(chip.spec, chip.netlist, null, 0, bitcode);
 		} catch (SimException e) {
 			throw e;
 		} catch (RuntimeException | StackOverflowError e) {
@@ -113,7 +121,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 				var pins = List.of(new ChipSpec.Pin("dram", false, 1, false));
 				var net = new Netlist(List.of(new Netlist.Port("dram", false, new int[]{2})), List.of(), java.util.Map.of());
 				var chip = packaged(manifest, hash, name, process, chipPackage, pins, net, null, 1024 * mib, process.maxCycles * 10);
-				return new ChipFile(chip.spec(), net, null, mib << 20);
+				return new ChipFile(chip.spec(), net, null, mib << 20, null);
 			}
 			boolean sv32 = top.equals("sv32");
 			boolean console = top.equals("linux") || sv32;
@@ -193,7 +201,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 		}
 		int cost = (int) Math.min(Integer.MAX_VALUE, chipPackage.cost + (gates * process.cost + 999) / 1000);
 		ChipSpec spec = new ChipSpec(hash, name, process.id, chipPackage.id, pins, firmware == null ? netlist.cells().size() : 1, area, cycles, cost);
-		return new ChipFile(spec, netlist, firmware, 0);
+		return new ChipFile(spec, netlist, firmware, 0, null);
 	}
 
 	private static String hash(byte[] data) {

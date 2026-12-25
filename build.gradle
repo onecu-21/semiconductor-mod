@@ -128,10 +128,15 @@ tasks.register('aotTest', Test) {
 }
 
 tasks.register('llvmJitTest', Test) {
+	systemProperty 'user.home', layout.buildDirectory.dir('tmp/llvmJitTest/home').get().asFile.absolutePath
 	testClassesDirs = sourceSets.test.output.classesDirs
 	classpath = sourceSets.test.runtimeClasspath
 	useJUnitPlatform()
-	filter { includeTestsMatching 'com.semiconductor.AotTest' }
+	filter {
+		includeTestsMatching 'com.semiconductor.AotTest'
+		includeTestsMatching 'com.semiconductor.ChipLlvmTest'
+		includeTestsMatching 'com.semiconductor.sim.BitcodeTest'
+	}
 	systemProperty 'semiconductor.jit', 'true'
 	jvmArgs '--enable-native-access=ALL-UNNAMED'
 }
@@ -142,4 +147,16 @@ tasks.register('llvmJitBenchmark', JavaExec) {
 	mainClass = 'com.semiconductor.CircuitBenchmark'
 	systemProperty 'semiconductor.jit', 'true'
 	jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+// Optional chipc companion. Keep the game's circuit lowering and the offline ABI identical.
+tasks.register('chipcLlvm', Jar) {
+	dependsOn classes
+	archiveFileName = 'chipc-llvm.jar'
+	destinationDirectory = layout.buildDirectory.dir('llvm')
+	manifest { attributes 'Main-Class': 'com.semiconductor.sim.ChipLlvm' }
+	from(sourceSets.main.output) { include 'com/semiconductor/sim/**' }
+	from({ zipTree(configurations.runtimeClasspath.find { it.name.startsWith('gson-') }) }) {
+		include 'com/google/gson/**'
+	}
 }

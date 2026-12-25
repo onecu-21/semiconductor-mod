@@ -197,7 +197,25 @@ fn map_pins(config: &Config, ports: &serde_json::Map<String, Value>, limit: u32)
     Ok(pins)
 }
 
-pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
+/// The optional helper shares the exact slot layout and lowering used by the mod.
+fn bitcode(net: &[u8], top: &str, clock: Option<&str>) -> Result<Vec<u8>> {
+    let jar = match std::env::var_os("CHIPC_LLVM_JAR") {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?.with_file_name("chipc-llvm.jar"),
+    };
+    ensure!(jar.is_file(), "missing chipc-llvm.jar; run ./gradlew chipcLlvm and set CHIPC_LLVM_JAR to build/llvm/chipc-llvm.jar");
+    let work = tempfile::tempdir()?;
+    let input = work.path().join("module.json");
+    let output = work.path().join("simulate.bc");
+    std::fs::write(&input, net)?;
+    let status = std::process::Command::new("java").arg("-jar").arg(jar)
+        .arg(input).arg(&output).arg(top).arg(clock.unwrap_or(""))
+        .status().context("cannot run the LLVM helper (requires Java 25)")?;
+    ensure!(status.success(), "LLVM bitcode generation failed");
+    Ok(std::fs::read(output)?)
+}
+
+pub fn build(dir: &Path, output: Option<PathBuf>, llvm: bool) -> Result<PathBuf> {
     let toml_text = std::fs::read_to_string(dir.join("chip.toml"))
         .with_context(|| format!("cannot read {}", dir.join("chip.toml").display()))?;
     let config: Config = toml::from_str(&toml_text).context("chip.toml")?;
@@ -216,6 +234,7 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
     };
 
     let devices = [config.rv32im.is_some(), config.linux.is_some(), config.sv32.is_some(), config.dram.is_some()];
+    ensure!(!llvm || (!devices.contains(&true) && config.rom.is_none()), "--llvm requires a Verilog project");
     ensure!(devices.iter().filter(|&&v| v).count() <= 1, "choose one processor or DRAM");
     if let Some(dram) = &config.dram {
         ensure!((4..=256).contains(&dram.ram), "DRAM needs 4 to 256 MiB");
@@ -307,7 +326,8 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         cycles: config.cycles,
     };
     // Only the top module is simulated; drop the rest to keep the file small.
-    let trimmed = serde_json::json!({ "modules": { top.as_str(): module } });
+    let trimmed = serde_json::to_vec(&serde_json::json!({ "modules": { top.as_str(): module } }))?;
+    let ir = if llvm { Some(bitcode(&trimmed, &top, config.clock.as_deref())?) } else { None };
 
     let path = output.unwrap_or_else(|| dir.join(format!("{}.chip", config.name)));
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
@@ -318,7 +338,10 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         Ok(())
     };
     add("manifest.json", &serde_json::to_vec(&manifest)?)?;
-    add("netlist.json", &serde_json::to_vec(&trimmed)?)?;
+    add("netlist.json", &trimmed)?;
+    if let Some(ir) = ir {
+        add("simulate.bc", &ir)?;
+    }
     add("chip.toml", toml_text.as_bytes())?;
     for file in &files {
         add(file, &std::fs::read(dir.join(file))?)?;

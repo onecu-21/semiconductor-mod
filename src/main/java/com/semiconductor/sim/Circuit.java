@@ -94,12 +94,27 @@ public final class Circuit {
 	private Jit.Kernel kernel;
 	private Object[] refs;
 	private CompletableFuture<Aot> nativeCode;
+	private Binding[] inputBindings, outputBindings;
+
+	/** A PCB connector selects bits of an input or output in the original chip ABI. */
+	public record Binding(int port, int bit, int width) {}
+
+	public static Circuit packaged(Netlist netlist, int[] clocks, byte[] bitcode, Binding[] inputs, Binding[] outputs) {
+		Circuit circuit = hybrid(netlist, clocks, bitcode);
+		circuit.inputBindings = inputs.clone();
+		circuit.outputBindings = outputs.clone();
+		return circuit;
+	}
 
 	/** Share only immutable code. Slot arrays, RAM and ROM references belong to each instance. */
 	public static Circuit hybrid(Netlist netlist, int[] clocks) {
+		return hybrid(netlist, clocks, null);
+	}
+
+	public static Circuit hybrid(Netlist netlist, int[] clocks, byte[] bitcode) {
 		Builder b = new Builder(netlist, clocks);
 		Circuit circuit = new Circuit(b);
-		Aot.prepare(netlist, clocks, b, circuit);
+		Aot.prepare(netlist, clocks, b, circuit, bitcode);
 		return circuit;
 	}
 
@@ -136,11 +151,20 @@ public final class Circuit {
 	}
 
 	public void setInput(int index, long value) {
-		values[inputSlots[index]] = value;
+		if (inputBindings == null) {
+			values[inputSlots[index]] = value;
+		} else {
+			Binding b = inputBindings[index];
+			int slot = inputSlots[b.port];
+			long mask = Signal.mask(b.width) << b.bit;
+			values[slot] = (values[slot] & ~mask) | (value << b.bit & mask);
+		}
 	}
 
 	public long output(int index) {
-		return outputs[index].read(values);
+		if (outputBindings == null) return outputs[index].read(values);
+		Binding b = outputBindings[index];
+		return outputs[b.port].read(values) >>> b.bit & Signal.mask(b.width);
 	}
 
 	/** Propagates the inputs and register values through the logic. */
@@ -369,7 +393,7 @@ public final class Circuit {
 
 	/** Capture a packed {we, y, x, rgb} port before each edge. */
 	public int runFrame(int cycles, long deadlineNanos, int port, int[] pixels) {
-		int width = outputs[port].width;
+		int width = outputBindings == null ? outputs[port].width : outputBindings[port].width;
 		if ((width != 35 && width != 41) || pixels.length != 1 << (width - 25)) {
 			throw new IllegalArgumentException("display buffer does not match port");
 		}
@@ -378,7 +402,9 @@ public final class Circuit {
 			drawPixel(port, width, pixels);
 			return cycles;
 		}
-		int done = nativeRun(cycles, deadlineNanos, port, pixels);
+		int nativePort = outputBindings == null ? port : outputBindings[port].port;
+		// Sliced display ports need a per-edge sample from the JVM.
+		int done = outputs[nativePort].width == width ? nativeRun(cycles, deadlineNanos, nativePort, pixels) : 0;
 		if (done > 0) return done;
 		return runSettled(cycles, deadlineNanos, () -> drawPixel(port, width, pixels));
 	}
