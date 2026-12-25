@@ -6,7 +6,7 @@
 
 ## 준비
 
-- 이 소스에서 빌드한 모드와 `chipc`. 0.9.0은 RV32IM 칩을 읽지 못한다.
+- 모드와 `chipc` 0.10.0 이상. 0.9.0은 RV32IM 칩을 읽지 못한다.
 - newlib이 포함된 bare-metal RISC-V GCC. [xPack GNU RISC-V Embedded GCC](https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases) 15.2.0-1로 확인했다.
 - `git`
 - 셰어웨어 `doom1.wad`. Debian 계열에서는 `doom-wad-shareware` 패키지에 들어 있다.

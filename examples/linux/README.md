@@ -4,7 +4,7 @@ NOMMU RV32 Linux 커널을 부팅하는 칩이다. 콘솔은 디스플레이 패
 
 ## 칩 만들기
 
-1. 이 소스에서 빌드한 모드와 `chipc`를 사용한다.
+1. 모드와 `chipc` 0.10.0 이상을 사용한다.
 2. 압축하지 않은 RISC-V `Image`를 이 폴더에 `Image`라는 이름으로 넣는다. [mini-rv32ima-images](https://github.com/cnlohr/mini-rv32ima-images)의 `linux-6.8-rc1-rv32nommu-cnl-1.zip`에 든 것으로 확인했다. BusyBox 셸이 포함되어 있다.
 3. 저장소 루트에서 `chipc build examples/linux`를 실행한다.
 4. `Linux.chip`을 설계 단말기에 올리고 PCB 작업대에 놓는다. `screen`은 41비트 디스플레이, `keys`는 64비트 키보드에 연결한다. 전체 화면을 보려면 디스플레이를 8×8로 합친다.
