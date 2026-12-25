@@ -30,12 +30,23 @@ struct Config {
     sources: Option<Vec<String>>,
     pins: BTreeMap<String, toml::Value>,
     rom: Option<Image>,
-    rv32im: Option<Image>,
+    rv32im: Option<Processor>,
     /// Run at exactly this many cycles per tick, if the chip is that fast.
     cycles: Option<u32>,
 }
 
-/// A raw byte image for a ROM or an RV32IM processor.
+/// An RV32IM processor: a flat program at address 0, its RAM and optional data.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Processor {
+    file: String,
+    /// RAM size in MiB.
+    ram: Option<u32>,
+    data: Option<String>,
+    data_address: Option<u32>,
+}
+
+/// A raw byte image for a ROM.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Image {
@@ -181,7 +192,19 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         ensure!(config.clock.is_none() && config.sources.is_none() && config.rom.is_none() && config.top.is_none(),
             "an RV32IM chip has no Verilog, external clock or separate ROM");
         let program = std::fs::read(dir.join(&cpu.file)).with_context(|| format!("cannot read {}", cpu.file))?;
-        ensure!((4..=0xbfff0).contains(&program.len()), "RV32IM needs a flat image of 4 to 786416 bytes");
+        ensure!((4..=0xbffe0).contains(&program.len()), "RV32IM needs a flat image of 4 to 786400 bytes");
+        let ram = cpu.ram.unwrap_or(1);
+        ensure!((1..=2048).contains(&ram), "RV32IM RAM is 1 to 2048 MiB");
+        let data = match (&cpu.data, cpu.data_address) {
+            (None, None) => None,
+            (Some(file), Some(address)) => {
+                let bytes = std::fs::read(dir.join(file)).with_context(|| format!("cannot read {file}"))?;
+                ensure!(address % 4 == 0 && address >= 1 << 20 && u64::from(address) + bytes.len() as u64 <= u64::from(ram) << 20,
+                    "data_address must be a multiple of 4, above the first MiB, with the data inside RAM");
+                Some(bytes)
+            }
+            _ => bail!("data and data_address go together"),
+        };
         let mut ports = serde_json::Map::new();
         for (name, direction, width) in [
             ("gpio_in", "input", 4), ("gpio_out", "output", 4), ("keys", "input", 64),
@@ -199,13 +222,19 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
             pins: map_pins(&config, &ports, limit)?,
             cycles: config.cycles,
         };
+        let mut manifest = serde_json::to_value(&manifest)?;
+        manifest["ram"] = ram.into();
+        if let Some(address) = cpu.data_address {
+            manifest["data_address"] = address.into();
+        }
         let path = output.unwrap_or_else(|| dir.join(format!("{}.chip", config.name)));
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
-        for (name, bytes) in [
+        let entries = [
             ("manifest.json", serde_json::to_vec(&manifest)?),
             ("chip.toml", toml_text.into_bytes()),
             ("program.bin", program),
-        ] {
+        ];
+        for (name, bytes) in entries.into_iter().chain(data.map(|d| ("data.bin", d))) {
             zip.start_file(name, zip::write::SimpleFileOptions::default())?;
             zip.write_all(&bytes)?;
         }

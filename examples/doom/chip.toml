@@ -1,0 +1,16 @@
+name = "Doom"
+process = "3nm"
+package = "QFP144"
+
+[rv32im]
+file = "doom.bin"
+ram = 32
+data = "doom1.wad"
+data_address = 0x1800000
+
+[pins]
+gpio_in = "1..4"
+gpio_out = "5..8"
+keys = "9..72"
+screen = "73..113"
+status = "114..117"

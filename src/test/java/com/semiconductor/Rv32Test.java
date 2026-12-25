@@ -69,6 +69,28 @@ class Rv32Test {
 		assertEquals(Rv32.Stop.FETCH_FAULT, jump.stop());
 	}
 
+	@Test
+	void sparseRamYieldAndSavedPages() {
+		// Write 42 near 1 GiB, read it back, then give up the turn twice.
+		int[] program = {0x400002b7, 0x02a00313, 0x0062a023, 0x0002a383, 0x000c0e37, 0xfe0e2423, 0xfe0e2423, 0x00100073};
+		var image = ByteBuffer.allocate(program.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+		image.asIntBuffer().put(program);
+		Rv32 cpu = new Rv32(image.array(), Rv32.MAX_ADDRESS_BYTES);
+		assertEquals(6, cpu.run(100, deadline()));
+		assertEquals(Rv32.Stop.RUNNING, cpu.stop());
+		assertEquals(42, cpu.register(7));
+		long[] state = new long[cpu.stateSize()];
+		cpu.save(state, 0);
+		Rv32 other = new Rv32(image.array(), Rv32.MAX_ADDRESS_BYTES);
+		assertEquals(state.length, other.savedSize(state, 0));
+		other.restore(state, 0);
+		assertEquals(42, other.word(0x40000000));
+		assertEquals(1, other.run(100, deadline()));
+		assertEquals(0, other.run(100, deadline()));
+		assertEquals(Rv32.Stop.BREAKPOINT, other.stop());
+		assertEquals(-1, new Rv32(image.array(), 1024).savedSize(state, 0));
+	}
+
 	private static PinRef pin(ChipFile file, int slot, String name) {
 		return new PinRef(slot, file.spec().pins().stream().map(ChipSpec.Pin::name).toList().indexOf(name));
 	}

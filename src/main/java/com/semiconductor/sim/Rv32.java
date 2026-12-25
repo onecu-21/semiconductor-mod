@@ -10,6 +10,12 @@ import java.nio.ByteOrder;
 public final class Rv32 {
 	// PCB memory map. The last four words below the framebuffer are sampled once per tick.
 	public static final int MEMORY_BYTES = 1 << 20;
+	/** A program image ends below the device words that start here. */
+	public static final int IMAGE_LIMIT = 0xbffe0;
+	/** A store here ends the CPU's turn until the next tick. */
+	public static final int YIELD = 0xbffe8;
+	/** Game time in milliseconds, advanced by 50 each tick the board runs. */
+	public static final int MILLIS = 0xbffec;
 	public static final int KEYS = 0xbfff0;
 	public static final int GPIO_IN = 0xbfff8;
 	public static final int GPIO_OUT = 0xbfffc;
@@ -17,21 +23,56 @@ public final class Rv32 {
 
 	public enum Stop { RUNNING, ECALL, BREAKPOINT, ILLEGAL, FETCH_FAULT, LOAD_FAULT, STORE_FAULT, MISALIGNED }
 
+	/** The address space a chip may ask for, and how much of it one CPU can actually fill. */
+	public static final long MAX_ADDRESS_BYTES = 1L << 31;
+	public static final int MAX_USED_BYTES = 1 << 28;
+	/** RAM is allocated in pages of 64 KiB, on the first write. */
+	private static final int PAGE_BITS = 14;
+	private static final int PAGE_WORDS = 1 << PAGE_BITS;
+	private static final int MAX_PAGES = MAX_USED_BYTES / (PAGE_WORDS * 4);
+	private static final int HEADER = 33;
+
 	private final int[] x = new int[32];
-	private final int[] ram;
+	private final int[][] pages;
+	private final int words;
+	private int used;
 	private int pc;
 	private Stop stop = Stop.RUNNING;
 
-	public Rv32(byte[] image, int bytes) {
-		if (bytes < 4 || (bytes & 3) != 0 || image.length > bytes) {
+	public Rv32(byte[] image, long bytes) {
+		if (bytes < 4 || bytes > MAX_ADDRESS_BYTES || (bytes & 3) != 0 || image.length > bytes) {
 			throw new IllegalArgumentException("invalid RV32 memory size");
 		}
-		ram = new int[bytes / 4];
-		var words = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-		words.get(ram, 0, words.remaining());
-		for (int i = image.length & ~3; i < image.length; i++) {
-			ram[i >>> 2] |= (image[i] & 255) << ((i & 3) * 8);
+		words = (int) (bytes / 4);
+		pages = new int[(words + PAGE_WORDS - 1) >>> PAGE_BITS][];
+		load(0, image);
+	}
+
+	/** Copies bytes to a word aligned address. */
+	public void load(int address, byte[] data) {
+		if ((address & 3) != 0 || (address >>> 2) + (data.length + 3L) / 4 > words) {
+			throw new IllegalArgumentException("data does not fit in RAM");
 		}
+		var buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+		for (int i = 0; i < data.length; i += 4) {
+			int value = 0;
+			if (i + 4 <= data.length) {
+				value = buffer.getInt(i);
+			} else {
+				for (int k = i; k < data.length; k++) value |= (data[k] & 255) << ((k - i) * 8);
+			}
+			setWord(address + i, value);
+		}
+	}
+
+	/** The page for writing, or null when the CPU has filled its share. */
+	private int[] page(int number) {
+		int[] page = pages[number];
+		if (page == null && used < MAX_PAGES) {
+			used++;
+			page = pages[number] = new int[PAGE_WORDS];
+		}
+		return page;
 	}
 
 	public int pc() { return pc; }
@@ -39,42 +80,80 @@ public final class Rv32 {
 	public int register(int index) { return x[index]; }
 
 	public int word(int address) {
-		if ((address & 3) != 0) throw new IllegalArgumentException("unaligned word");
-		return ram[address >>> 2];
+		int index = index(address);
+		int[] page = pages[index >>> PAGE_BITS];
+		return page == null ? 0 : page[index & PAGE_WORDS - 1];
 	}
 
 	public void setWord(int address, int value) {
-		if ((address & 3) != 0) throw new IllegalArgumentException("unaligned word");
-		ram[address >>> 2] = value;
+		int index = index(address);
+		int[] page = page(index >>> PAGE_BITS);
+		if (page == null) throw new IllegalStateException("RV32 memory limit reached");
+		page[index & PAGE_WORDS - 1] = value;
+	}
+
+	private int index(int address) {
+		if ((address & 3) != 0 || address >>> 2 >= words) throw new IllegalArgumentException("bad word address");
+		return address >>> 2;
 	}
 
 	public void copyPixels(int address, int[] frame) {
-		int start = address >>> 2;
-		for (int i = 0; i < frame.length; i++) frame[i] = ram[start + i] & 0xffffff;
+		for (int i = 0; i < frame.length; i++) frame[i] = word(address + i * 4) & 0xffffff;
 	}
 
-	/** Header, x1..x31, then two RAM words per long. */
+	/** Header, x1..x31, page count, then each allocated page as its number and two words per long. */
 	public int stateSize() {
-		return 32 + (ram.length + 1) / 2;
+		return HEADER + used * (1 + PAGE_WORDS / 2);
 	}
 
 	public void save(long[] state, int offset) {
 		state[offset] = Integer.toUnsignedLong(pc) | ((long) stop.ordinal() << 32);
 		for (int i = 1; i < 32; i++) state[offset + i] = x[i];
-		for (int i = 0; i < ram.length; i += 2) {
-			long high = i + 1 < ram.length ? (long) ram[i + 1] << 32 : 0;
-			state[offset + 32 + i / 2] = high | Integer.toUnsignedLong(ram[i]);
+		state[offset + 32] = used;
+		int at = offset + HEADER;
+		for (int number = 0; number < pages.length; number++) {
+			int[] page = pages[number];
+			if (page == null) continue;
+			state[at++] = number;
+			for (int i = 0; i < PAGE_WORDS; i += 2) {
+				state[at++] = (long) page[i + 1] << 32 | Integer.toUnsignedLong(page[i]);
+			}
 		}
 	}
 
+	/** Length of the state saved at the offset, or -1 if it does not fit this CPU. */
+	public int savedSize(long[] state, int offset) {
+		if (offset < 0 || offset > state.length - HEADER) return -1;
+		long status = state[offset] >>> 32;
+		long count = state[offset + 32];
+		if (status >= Stop.values().length || (state[offset] & 3) != 0
+				|| count < 0 || count > Math.min(MAX_PAGES, pages.length)) return -1;
+		long size = HEADER + count * (1 + PAGE_WORDS / 2);
+		if (size > state.length - offset) return -1;
+		long last = -1;
+		for (int i = 0; i < count; i++) {
+			long number = state[offset + HEADER + i * (1 + PAGE_WORDS / 2)];
+			if (number <= last || number >= pages.length) return -1;
+			last = number;
+		}
+		return (int) size;
+	}
+
 	public void restore(long[] state, int offset) {
-		int status = (int) (state[offset] >>> 32);
-		if (status < 0 || status >= Stop.values().length || (state[offset] & 3) != 0) return;
+		if (savedSize(state, offset) < 0) return;
 		pc = (int) state[offset];
-		stop = Stop.values()[status];
+		stop = Stop.values()[(int) (state[offset] >>> 32)];
 		for (int i = 1; i < 32; i++) x[i] = (int) state[offset + i];
-		for (int i = 0; i < ram.length; i++) {
-			ram[i] = (int) (state[offset + 32 + i / 2] >>> ((i & 1) * 32));
+		java.util.Arrays.fill(pages, null);
+		used = (int) state[offset + 32];
+		int at = offset + HEADER;
+		for (int n = 0; n < used; n++) {
+			int[] page = pages[(int) state[at++]] = new int[PAGE_WORDS];
+			for (int i = 0; i < PAGE_WORDS; i += 2) {
+				long pair = state[at++];
+				page[i] = (int) pair;
+				page[i + 1] = (int) (pair >>> 32);
+			}
 		}
 	}
 
@@ -96,18 +175,30 @@ public final class Rv32 {
 		if (stop != Stop.RUNNING) return 0;
 		int ip = pc;
 		int retired = 0;
-		int[] r = x, mem = ram;
+		int[] r = x;
+		int[][] mem = pages;
+		int[] code = null;
+		int codePage = -1, size = words;
 		Stop reason = Stop.ILLEGAL;
 		execute: while (retired < limit) {
 			if ((retired & 255) == 0 && System.nanoTime() - deadlineNanos >= 0) {
 				reason = Stop.RUNNING;
 				break;
 			}
-			if ((ip >>> 2) >= mem.length) {
+			int at = ip >>> 2;
+			if (at >= size) {
 				reason = Stop.FETCH_FAULT;
 				break execute;
 			}
-			int ins = mem[ip >>> 2];
+			if (at >>> PAGE_BITS != codePage) {
+				codePage = at >>> PAGE_BITS;
+				code = mem[codePage];
+				if (code == null) {
+					reason = Stop.ILLEGAL; // never written, so all zeros
+					break execute;
+				}
+			}
+			int ins = code[at & PAGE_WORDS - 1];
 			int next = ip + 4;
 			int rd = ins >>> 7 & 31;
 			int f = ins >>> 12 & 7;
@@ -168,24 +259,35 @@ public final class Rv32 {
 					boolean store = (ins & 32) != 0;
 					if (f > 2 && (store || f != 4 && f != 5)) break execute;
 					int addr = a + (store ? (ins >> 25 << 5) | rd : imm);
-					int size = 1 << (f & 3);
-					if ((addr & (size - 1)) != 0) {
+					int width = 1 << (f & 3);
+					if ((addr & (width - 1)) != 0) {
 						reason = Stop.MISALIGNED;
 						break execute;
 					}
 					int index = addr >>> 2;
-					if (index >= mem.length) {
+					if (index >= size) {
 						reason = store ? Stop.STORE_FAULT : Stop.LOAD_FAULT;
 						break execute;
 					}
 					int shift = (addr & 3) * 8;
 					if (store) {
-						int mask = (-1 >>> (32 - size * 8)) << shift;
-						mem[index] = (mem[index] & ~mask) | ((b << shift) & mask);
+						int mask = (-1 >>> (32 - width * 8)) << shift;
+						int[] page = mem[index >>> PAGE_BITS];
+						if (page == null) {
+							page = page(index >>> PAGE_BITS);
+							if (page == null) {
+								reason = Stop.STORE_FAULT;
+								break execute;
+							}
+						}
+						int slot = index & PAGE_WORDS - 1;
+						page[slot] = (page[slot] & ~mask) | ((b << shift) & mask);
+						if (addr == YIELD) limit = retired + 1;
 						rd = 0;
 						value = 0;
 					} else {
-						int data = mem[index] >>> shift;
+						int[] page = mem[index >>> PAGE_BITS];
+						int data = page == null ? 0 : page[index & PAGE_WORDS - 1] >>> shift;
 						value = switch (f) {
 							case 0 -> (byte) data;
 							case 1 -> (short) data;

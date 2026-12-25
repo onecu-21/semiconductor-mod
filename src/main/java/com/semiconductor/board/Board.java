@@ -35,6 +35,7 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		circuit.settle();
 		// All cores sample the same pre-tick state, independent of slot order.
 		for (Cpu cpu : processors) {
+			cpu.core.setWord(Rv32.MILLIS, cpu.core.word(Rv32.MILLIS) + 50);
 			long keys = circuit.output(cpu.sense + 1);
 			cpu.core.setWord(Rv32.KEYS, (int) keys);
 			cpu.core.setWord(Rv32.KEYS + 4, (int) (keys >>> 32));
@@ -70,9 +71,13 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			return;
 		}
 		int pos = circuit.saveState().length;
-		int length = pos;
-		for (Cpu cpu : processors) length += cpu.core.stateSize();
-		if (state.length != length) return;
+		int end = pos;
+		for (Cpu cpu : processors) {
+			int size = cpu.core.savedSize(state, end);
+			if (size < 0) return;
+			end += size;
+		}
+		if (state.length != end) return;
 		circuit.loadState(Arrays.copyOf(state, pos));
 		for (Cpu cpu : processors) {
 			cpu.core.restore(state, pos);
@@ -213,7 +218,8 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		List<Cpu> processors = new ArrayList<>();
 		for (BoardDesign.Placed placed : design.chips()) {
 			ChipFile file = files.get(placed.slot());
-			if (file.program() == null) continue;
+			ChipFile.Firmware firmware = file.firmware();
+			if (firmware == null) continue;
 			int offset = offsets.get(placed.slot());
 			for (String name : List.of("gpio_out", "status")) {
 				ports.add(new Netlist.Port(name, true, shift(file.netlist().port(name).bits(), offset)));
@@ -238,7 +244,9 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 				}
 			}
 			int base = processors.size() * 2;
-			processors.add(new Cpu(new Rv32(file.program(), Rv32.MEMORY_BYTES), inputs.size() + base, outputs.size() + base, displays));
+			Rv32 core = new Rv32(firmware.program(), firmware.ramBytes());
+			if (firmware.data() != null) core.load(firmware.dataAddress(), firmware.data());
+			processors.add(new Cpu(core, inputs.size() + base, outputs.size() + base, displays));
 		}
 		Netlist linked = new Netlist(ports, cells, init);
 		int[] clocks = {clock};

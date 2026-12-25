@@ -122,8 +122,12 @@ public class ServerTests {
 					// Mark pixel (31, 6) in the saved RAM. The firmware never repaints after its
 					// first pass, so the mark only shows up if the reloaded CPU resumes.
 					int word = 0xc0000 / 4 + 256 * 6 + 31;
+					// The CPU's state is 33 header words, then each page as its number and 8192 pairs of words.
+					int at = 33;
+					while (state[at] != word >>> 14) at += 8193;
+					at += 1 + (word & 16383) / 2;
 					int shift = (word & 1) * 32;
-					state[32 + word / 2] = state[32 + word / 2] & ~(0xffffffffL << shift) | 0xabcdefL << shift;
+					state[at] = state[at] & ~(0xffffffffL << shift) | 0xabcdefL << shift;
 					tag.putLongArray("state", state);
 					helper.getLevel().setBlockEntity(BlockEntity.loadStatic(helper.absolutePos(BENCH), bench.getBlockState(), tag, registries));
 				})
