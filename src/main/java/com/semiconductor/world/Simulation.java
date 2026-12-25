@@ -66,18 +66,20 @@ final class Simulation {
 		}
 		int count = board.outputs().size();
 		int[][] frames = new int[count][];
-		boolean drawing = false;
+		int displays = 0;
+		int display = -1;
 		for (int i = 0; i < count; i++) {
 			int width = board.outputs().get(i).width();
 			if (BoardDesign.isDisplay(width)) {
 				int side = width == BoardDesign.DISPLAY_WIDTH ? DisplayBlockEntity.SIZE : DisplayBlockEntity.MAX_PIXELS;
 				frames[i] = new int[side * side];
 				Arrays.fill(frames[i], UNTOUCHED);
-				drawing = true;
+				displays++;
+				display = i;
 			}
 		}
 		// A display sees every clock cycle, not just the last one of the tick.
-		Runnable sample = !drawing ? null : () -> {
+		Runnable sample = displays < 2 ? null : () -> {
 			for (int i = 0; i < count; i++) {
 				if (frames[i] != null) {
 					long value = circuit.output(i);
@@ -92,7 +94,12 @@ final class Simulation {
 				}
 			}
 		};
-		circuit.run(board.cyclesPerTick(), System.nanoTime() + BUDGET_NANOS, sample);
+		long deadline = System.nanoTime() + BUDGET_NANOS;
+		if (displays == 1) {
+			circuit.runFrame(board.cyclesPerTick(), deadline, display, frames[display]);
+		} else {
+			circuit.run(board.cyclesPerTick(), deadline, sample);
+		}
 		long[] outputs = new long[count];
 		for (int i = 0; i < count; i++) {
 			outputs[i] = circuit.output(i);

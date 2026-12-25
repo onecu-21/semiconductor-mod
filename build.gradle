@@ -98,3 +98,26 @@ fabricApi {
 }
 
 sourceSets.gametest.resources.srcDir "src/test/resources"
+
+tasks.register('circuitBenchmark', JavaExec) {
+	dependsOn testClasses
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'com.semiconductor.CircuitBenchmark'
+}
+
+tasks.register('aotBenchmark', JavaExec) {
+	dependsOn testClasses
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'com.semiconductor.CircuitBenchmark'
+	systemProperty 'semiconductor.aot', 'true'
+	jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+tasks.register('aotTest', Test) {
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'com.semiconductor.AotTest' }
+	systemProperty 'semiconductor.aot', 'true'
+	jvmArgs '--enable-native-access=ALL-UNNAMED'
+}

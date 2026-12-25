@@ -55,6 +55,19 @@ final class Signal {
 		}
 	}
 
+	/** A single bit repeated across the whole bus, e.g. a RAM write enable. */
+	boolean broadcast() {
+		if (width < 2 || runs() != width) {
+			return false;
+		}
+		for (int i = 1; i < width; i++) {
+			if (slot[i] != slot[0] || from[i] != from[0]) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	int runs() {
 		return slot.length;
 	}

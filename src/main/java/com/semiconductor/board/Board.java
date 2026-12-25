@@ -146,7 +146,7 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			ports.add(new Netlist.Port("side" + connector.side(), false, resolve(wire, driver)));
 			outputs.add(connector);
 		}
-		Circuit circuit = Circuit.compile(new Netlist(ports, cells, init), new int[] {clock}).jit();
+		Circuit circuit = Circuit.hybrid(new Netlist(ports, cells, init), new int[] {clock});
 		return new Board(circuit, inputs, outputs, cycles);
 	}
 

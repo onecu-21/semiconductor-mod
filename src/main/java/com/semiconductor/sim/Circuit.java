@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 /**
@@ -16,7 +17,7 @@ import java.util.function.Consumer;
 public final class Circuit {
 	private static final int MAX_MEMORY_BITS = 1 << 23;
 	public static final int MAX_ROM_BYTES = 1 << 23;
-	private static final Set<String> FLIP_FLOPS = Set.of("$dff", "$dffe", "$adff", "$adffe", "$sdff", "$sdffe", "$sdffce");
+	static final Set<String> FLIP_FLOPS = Set.of("$dff", "$dffe", "$adff", "$adffe", "$sdff", "$sdffe", "$sdffce");
 
 	private interface Node {
 		void eval(long[] v);
@@ -48,7 +49,7 @@ public final class Circuit {
 		return size;
 	}
 
-	private static final class Ff {
+	static final class Ff {
 		int stateSlot;
 		int width;
 		Signal d;
@@ -62,9 +63,18 @@ public final class Circuit {
 		long asyncValue;
 		/** $sdffce: reset is gated by enable. */
 		boolean enableGatesReset;
+
+		List<Signal> inputs() {
+			List<Signal> reads = new ArrayList<>();
+			reads.add(d);
+			if (enable != null) reads.add(enable);
+			if (syncReset != null) reads.add(syncReset);
+			if (asyncReset != null) reads.add(asyncReset);
+			return reads;
+		}
 	}
 
-	private static final class Memory {
+	static final class Memory {
 		long[] words;
 		long offset;
 		Signal[] writeEnable;
@@ -83,8 +93,32 @@ public final class Circuit {
 	private final int depth;
 	private Jit.Kernel kernel;
 	private Object[] refs;
+	private CompletableFuture<Aot> nativeCode;
 
-	private Circuit(Builder b) {
+	/** Share only immutable code. Slot arrays, RAM and ROM references belong to each instance. */
+	public static Circuit hybrid(Netlist netlist, int[] clocks) {
+		Builder b = new Builder(netlist, clocks);
+		Circuit circuit = new Circuit(b);
+		Aot.prepare(netlist, clocks, b, circuit);
+		return circuit;
+	}
+
+	Jit.Kernel kernel() {
+		return kernel;
+	}
+
+	void install(Jit.Kernel shared, CompletableFuture<Aot> compiled) {
+		kernel = shared;
+		refs = refArrays();
+		nativeCode = compiled;
+	}
+
+	/** For offline benchmarking and verification. Game ticks never wait here. */
+	public boolean awaitNative() {
+		return nativeCode != null && nativeCode.join() != null;
+	}
+
+	Circuit(Builder b) {
 		values = b.values;
 		nodes = b.order.toArray(Node[]::new);
 		ffs = b.ffs.toArray(Ff[]::new);
@@ -175,15 +209,32 @@ public final class Circuit {
 			logic.add(node.unit());
 		}
 		List<Jit.Unit> edge = new ArrayList<>();
-		for (int i = 0; i < ffs.length; i++) {
-			edge.add(edge(ffs[i], i));
-		}
+		// Memory ports consume pre-edge values. Reads from RAM are already
+		// settled into slots, so writes can precede all register updates.
 		for (int i = 0; i < memories.length; i++) {
 			for (int port = 0; port < memories[i].writeEnable.length; port++) {
 				edge.add(write(memories[i], port, i));
 			}
 		}
+		// Only stage registers whose old value a later register still needs.
+		boolean[] needed = new boolean[values.length];
+		boolean[] staged = new boolean[ffs.length];
+		for (int i = ffs.length - 1; i >= 0; i--) {
+			Ff ff = ffs[i];
+			staged[i] = needed[ff.stateSlot];
+			for (Signal signal : ff.inputs()) {
+				for (int slot : signal.slot) {
+					needed[slot] = true;
+				}
+			}
+		}
 		for (int i = 0; i < ffs.length; i++) {
+			edge.add(edge(ffs[i], i, staged[i]));
+		}
+		for (int i = 0; i < ffs.length; i++) {
+			if (!staged[i]) {
+				continue;
+			}
 			int index = i;
 			int slot = ffs[i].stateSlot;
 			edge.add(new Jit.Unit(32, e -> e.code.aload(0).loadConstant(slot).aload(1).loadConstant(index).laload().lastore()));
@@ -197,18 +248,10 @@ public final class Circuit {
 		return kernel != null;
 	}
 
-	/** {@code next[i]} is what the flip-flop takes on this edge. */
-	private static Jit.Unit edge(Ff ff, int i) {
-		List<Signal> reads = new ArrayList<>();
-		reads.add(ff.d);
-		for (Signal signal : new Signal[] {ff.enable, ff.syncReset, ff.asyncReset}) {
-			if (signal != null) {
-				reads.add(signal);
-			}
-		}
-		return new Jit.Unit(size(reads) + 64, e -> {
+	private static Jit.Unit edge(Ff ff, int i, boolean staged) {
+		return new Jit.Unit(size(ff.inputs()) + 64, e -> {
 			Label end = e.code.newLabel();
-			e.code.aload(1).loadConstant(i);
+			e.code.aload(staged ? 1 : 0).loadConstant(staged ? i : ff.stateSlot);
 			if (ff.asyncReset != null) {
 				Label no = e.code.newLabel();
 				e.read(ff.asyncReset);
@@ -270,17 +313,45 @@ public final class Circuit {
 
 	/** Like {@link #run(int, long)}, calling {@code sample} on the settled logic of every cycle. */
 	public int run(int cycles, long deadlineNanos, Runnable sample) {
+		if (sample == null) {
+			int done = nativeRun(cycles, deadlineNanos, -1, null);
+			if (done > 0) return done;
+		}
 		settle();
 		for (int i = 0; i < cycles; i++) {
-			if (sample != null) {
-				sample.run();
-			}
+			if (sample != null) sample.run();
 			clock();
-			if ((i & 63) == 63 && System.nanoTime() - deadlineNanos > 0) {
-				return i + 1;
-			}
+			if ((i & 63) == 63 && System.nanoTime() - deadlineNanos > 0) return i + 1;
 		}
 		return cycles;
+	}
+
+	/** Capture a packed {we, y, x, rgb} port before each edge. */
+	public int runFrame(int cycles, long deadlineNanos, int port, int[] pixels) {
+		int width = outputs[port].width;
+		if ((width != 35 && width != 41) || pixels.length != 1 << (width - 25)) {
+			throw new IllegalArgumentException("display buffer does not match port");
+		}
+		int done = nativeRun(cycles, deadlineNanos, port, pixels);
+		if (done > 0) return done;
+		return run(cycles, deadlineNanos, () -> {
+			long value = output(port);
+			if ((value >>> (width - 1)) != 0) {
+				pixels[(int) (value >>> 24) & (pixels.length - 1)] = (int) value & 0xffffff;
+			}
+		});
+	}
+
+	private int nativeRun(int cycles, long deadlineNanos, int port, int[] pixels) {
+		if (nativeCode != null && cycles > 0) {
+			Aot code = nativeCode.getNow(null);
+			if (code != null) {
+				int done = code.run(values, memories, roms, cycles, deadlineNanos, port, pixels);
+				settle();
+				return done;
+			}
+		}
+		return 0;
 	}
 
 	/** Register and memory contents, for saving. */
@@ -327,7 +398,11 @@ public final class Circuit {
 	}
 
 	/** Builder state; a separate class so that the circuit keeps none of it. */
-	private static final class Builder {
+	static final class Builder {
+		// Keep the source cell and its evaluation order for native lowering.
+		final List<Netlist.Cell> origins = new ArrayList<>();
+		final List<Integer> sorted = new ArrayList<>();
+		Netlist.Cell current;
 		final Netlist netlist;
 		final int[] source;
 		int slots = 1;
@@ -387,6 +462,7 @@ public final class Circuit {
 			long memoryBits = 0;
 			for (int i = 0; i < netlist.cells().size(); i++) {
 				Netlist.Cell cell = netlist.cells().get(i);
+				current = cell;
 				if (cell.type().equals("$mem_v2")) {
 					long size = cell.number("SIZE", 0);
 					// Check the size alone first, so that the product cannot overflow.
@@ -480,6 +556,7 @@ public final class Circuit {
 
 		private void add(Node node, int output, List<Signal> inputs, int delay) {
 			comb.add(node);
+			origins.add(current);
 			writes.add(new int[] {output});
 			reads.add(inputs);
 			delays.add(delay);
@@ -646,6 +723,7 @@ public final class Circuit {
 			while (!ready.isEmpty()) {
 				int i = ready.poll();
 				order.add(comb.get(i));
+				sorted.add(i);
 				int end = level[i] + delays.get(i);
 				depth = Math.max(depth, end);
 				for (int user : users.get(i)) {

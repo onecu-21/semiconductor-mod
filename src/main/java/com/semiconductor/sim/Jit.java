@@ -57,6 +57,18 @@ final class Jit {
 
 		/** Pushes the value of a signal as a long. */
 		void read(Signal s) {
+			if (s.broadcast()) {
+				copy(s.slot[0]);
+				if (s.from(0) != 0) {
+					code.loadConstant(s.from(0)).lushr();
+				}
+				// Zero or one becomes zero or all ones, trimmed to bus width.
+				code.lconst_1().land().lneg();
+				if (s.width < 64) {
+					code.ldc(Signal.mask(s.width)).land();
+				}
+				return;
+			}
 			boolean first = true;
 			if (s.constant() != 0 || s.runs() == 0) {
 				code.ldc(s.constant());

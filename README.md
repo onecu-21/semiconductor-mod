@@ -146,6 +146,8 @@ over iron, redstone, iron.
 A running board is compiled to JVM code, which is many times faster than
 interpreting it.
 
+[Optimization history and native benchmarks (Korean)](optimization.md)
+
 ## ROM chips
 
 A chip can be nothing but a table of bytes, up to 8 MiB, with no Verilog:
