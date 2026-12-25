@@ -49,7 +49,7 @@ public final class CircuitBenchmark {
 
 	private static Circuit build(Netlist net, int[] clock) {
 		if (INTERPRET) return Circuit.compile(net, clock);
-		if (!Boolean.getBoolean("semiconductor.aot")) return Circuit.compile(net, clock).jit();
+		if (!Boolean.getBoolean("semiconductor.aot") && !Boolean.getBoolean("semiconductor.jit")) return Circuit.compile(net, clock).jit();
 		Circuit circuit = Circuit.hybrid(net, clock);
 		if (!circuit.awaitNative()) throw new AssertionError("No working native compiler");
 		return circuit;

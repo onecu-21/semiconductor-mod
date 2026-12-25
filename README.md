@@ -148,9 +148,17 @@ interpreting it.
 
 [Optimization history and native benchmarks (Korean)](optimization.md)
 
+## LLVM JIT for Verilog circuits
+
+On Linux, install matching versions of `llvm-config`, Clang and `libLLVM.so`. Add `-Dsemiconductor.jit=true --enable-native-access=ALL-UNNAMED` to the game JVM, or the server JVM in multiplayer. Tested on Linux x86-64 with JDK 25 and LLVM 19.
+
+Existing Verilog chips work unchanged. A background worker lowers the validated board netlist to C and LLVM IR, then compiles it with LLVM ORC. The JVM runs the circuit during compilation and handles unsupported circuits or failed verification. Enable `-Dsemiconductor.aot=true` as well to race the verified LLVM kernel against the existing GCC and Clang candidates. RV32 processor acceleration uses the separate AOT option.
+
 ## RV32IM processor chips
 
 Run `chipc build examples/rv32` with the tool and mod built from this checkout. The [example](examples/rv32) runs a bare-metal RV32IM binary on the PCB with 4-bit GPIO, a 64-bit keyboard input and a 256×256 framebuffer. Wire `screen` directly to a 41-bit display connector. The [Doom example](examples/doom/README.md) builds on it; its instructions are in Korean and that directory is GPL-2.0-or-later. A [Linux chip](examples/linux/README.md) boots a NOMMU kernel to a shell (also in Korean). On Linux with GCC or Clang installed, the JVM option `-Dsemiconductor.aot=true` runs these chips faster.
+
+Build a separate [Sv32 CPU and DRAM](examples/sv32/README.md) and connect their `dram` pins on the PCB. The example firmware stores a line of keyboard input in a virtual page and reads it back. The [Sv32 Linux example](examples/sv32-linux/README.md) boots BusyBox on the same DRAM.
 
 ## ROM chips
 
@@ -158,8 +166,6 @@ A chip can be nothing but a table of bytes, up to 8 MiB, with no Verilog:
 
 ```toml
 name = "video"
-Build a separate [Sv32 CPU and DRAM](examples/sv32/README.md) and connect their `dram` pins on the PCB. The example firmware stores a line of keyboard input in a virtual page and reads it back. The [Sv32 Linux example](examples/sv32-linux/README.md) boots BusyBox on the same DRAM.
-
 process = "28nm"
 package = "BGA256"
 

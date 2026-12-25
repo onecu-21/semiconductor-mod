@@ -34,6 +34,7 @@ final class Aot {
 	private record Code(Jit.Kernel jvm, CompletableFuture<Aot> nativeCode) {}
 	private static final LinkedHashMap<String, Code> CACHE = new LinkedHashMap<>(32, 0.75f, true);
 	static final boolean ENABLED = Boolean.getBoolean("semiconductor.aot") && System.getProperty("os.name").equals("Linux");
+	private static final boolean LLVM = Boolean.getBoolean("semiconductor.jit") && System.getProperty("os.name").equals("Linux");
 	static final ThreadPoolExecutor COMPILER = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
 			new ArrayBlockingQueue<>(4), Thread.ofPlatform().daemon().name("semiconductor-aot").factory());
 	private final MethodHandle batch;
@@ -43,7 +44,7 @@ final class Aot {
 	}
 
 	static void prepare(Netlist net, int[] clocks, Circuit.Builder builder, Circuit circuit) {
-		boolean enabled = ENABLED;
+		boolean enabled = ENABLED || LLVM;
 		String key = enabled + fingerprint(net, clocks);
 		Code code;
 		synchronized (CACHE) {
@@ -162,12 +163,19 @@ final class Aot {
 		var memories = b.memories.toArray(Circuit.Memory[]::new);
 		record Candidate(String name, Aot code, long[] times) {}
 		var candidates = new ArrayList<Candidate>();
-		for (String compiler : List.of("gcc", "clang")) {
-			for (var flags : List.of(List.of("-O3", "-march=native"), List.of("-O2"))) {
-				String name = compiler + " " + String.join(" ", flags);
-				MethodHandle batch = compile(source, compiler, flags, "simulate",
-						FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT), Linker.Option.critical(true));
-				if (batch != null) candidates.add(new Candidate(name, new Aot(batch), new long[7]));
+		var signature = FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT);
+		if (LLVM) {
+			MethodHandle batch = LlvmJit.compile(source, signature);
+			if (batch != null) candidates.add(new Candidate("LLVM ORC JIT", new Aot(batch), new long[7]));
+		}
+		if (ENABLED) {
+			for (String compiler : List.of("gcc", "clang")) {
+				for (var flags : List.of(List.of("-O3", "-march=native"), List.of("-O2"))) {
+					String name = compiler + " " + String.join(" ", flags);
+					MethodHandle batch = compile(source, compiler, flags, "simulate",
+							signature, Linker.Option.critical(true));
+					if (batch != null) candidates.add(new Candidate(name, new Aot(batch), new long[7]));
+				}
 			}
 		}
 

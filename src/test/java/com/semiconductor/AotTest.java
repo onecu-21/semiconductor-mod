@@ -10,12 +10,16 @@ import java.util.Map;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.condition.EnabledIf;
 
 import com.semiconductor.sim.Circuit;
 import com.semiconductor.sim.Netlist;
 
 class AotTest {
+	static boolean nativeEnabled() {
+		return Boolean.getBoolean("semiconductor.aot") || Boolean.getBoolean("semiconductor.jit");
+	}
+
 	@Test
 	void cachedCodeDoesNotShareState() {
 		Netlist net = CircuitBenchmark.counters(16);
@@ -28,12 +32,26 @@ class AotTest {
 	}
 
 	@Test
+	@org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "semiconductor.jit", matches = "true")
+	void liveBoardRetainsJitAfterCacheEviction() {
+		int[] clock = {2};
+		Circuit first = Circuit.hybrid(CircuitBenchmark.counters(1), clock);
+		assertTrue(first.awaitNative());
+		for (int lanes = 2; lanes <= 34; lanes++) {
+			assertTrue(Circuit.hybrid(CircuitBenchmark.counters(lanes), clock).awaitNative());
+		}
+		System.gc();
+		assertEquals(12345, first.run(12345, System.nanoTime() + 1_000_000_000L));
+		assertEquals(12345, first.saveState()[0]);
+	}
+
+	@Test
 	void idleDisplayStillDrawsAndCallbacksRunEveryCycle() {
 		int[] port = new int[35];
 		port[34] = port[24] = port[0] = 1; // write color 1 at (1, 0)
 		var net = new Netlist(List.of(new Netlist.Port("screen", false, port)), List.of(), Map.of());
 		Circuit circuit = Circuit.hybrid(net, new int[0]);
-		if (Boolean.getBoolean("semiconductor.aot")) assertTrue(circuit.awaitNative());
+		if (nativeEnabled()) assertTrue(circuit.awaitNative());
 		int[] pixels = new int[1024];
 		Arrays.fill(pixels, -1);
 		long deadline = System.nanoTime() + 1_000_000_000L;
@@ -55,7 +73,7 @@ class AotTest {
 				Map.of("WIDTH", "10", "SIZE", "1", "ABITS", "1", "WR_PORTS", "1"));
 		var net = new Netlist(List.of(new Netlist.Port("data", true, new int[] {3})), List.of(ram), Map.of());
 		Circuit circuit = Circuit.hybrid(net, clock);
-		if (Boolean.getBoolean("semiconductor.aot")) assertTrue(circuit.awaitNative());
+		if (nativeEnabled()) assertTrue(circuit.awaitNative());
 		for (long data : new long[] {1, 1, 0, 0, 1}) {
 			circuit.setInput(0, data);
 			assertEquals(8193, circuit.run(8193, System.nanoTime() + 1_000_000_000L));
@@ -67,7 +85,7 @@ class AotTest {
 	void periodicCounterWrapsAcrossBatchBoundaries() {
 		Netlist net = SimulationTest.chip("counter4").netlist();
 		Circuit circuit = Circuit.hybrid(net, net.port("clk").bits());
-		if (Boolean.getBoolean("semiconductor.aot")) assertTrue(circuit.awaitNative());
+		if (nativeEnabled()) assertTrue(circuit.awaitNative());
 		assertEquals(8195, circuit.run(8195, System.nanoTime() + 1_000_000_000L));
 		assertEquals(3, circuit.output(0));
 	}
@@ -82,7 +100,7 @@ class AotTest {
 					.flatMapToInt(p -> Arrays.stream(net.port(p.name()).bits())).toArray();
 			Circuit reference = Circuit.compile(net, clock);
 			Circuit fast = Circuit.hybrid(net, clock);
-			if (Boolean.getBoolean("semiconductor.aot")) assertTrue(fast.awaitNative(), name);
+			if (nativeEnabled()) assertTrue(fast.awaitNative(), name);
 			int inputs = (int) net.ports().stream().filter(Netlist.Port::input).count();
 			Random random = new Random(3);
 			for (int i = 0; i < 200; i++) {
@@ -103,7 +121,7 @@ class AotTest {
 	}
 
 	@Test
-	@EnabledIfSystemProperty(named = "semiconductor.aot", matches = "true")
+	@EnabledIf("nativeEnabled")
 	void batchesMatchInterpreterAcrossInputChangesAndRestores() {
 		for (String name : new String[] {"ops", "seq", "counter4", "inverter", "screen", "wide", "rom", "keys"}) {
 			var chip = SimulationTest.chip(name);

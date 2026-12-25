@@ -234,3 +234,23 @@ for cc in gcc clang; do
     done
 done
 ```
+
+## Verilog 회로용 LLVM ORC JIT · 2026-12-26
+
+`-Dsemiconductor.jit=true`를 켜면 chipc의 Yosys 합성 결과를 기판 단위로 연결한 뒤, 검증된 슬롯에서 [C 코드](src/main/java/com/semiconductor/sim/NativeSource.java)를 생성한다. [LlvmJit](src/main/java/com/semiconductor/sim/LlvmJit.java)는 Clang에 이 코드를 표준 입력으로 보내고 LLVM 비트코드를 받아 메모리에서 ORC LLJIT로 기계어를 만든다. 회로별 공유 라이브러리 파일을 만들지 않는다. 업로드한 칩에서 C나 LLVM 비트코드를 읽어 실행하는 경로는 없다.
+
+JVM에서 계산한 레지스터·RAM·화면과 결과를 대조하고 통과한 커널만 채택한다. 코드 캐시는 32개이며 같은 회로를 쓰는 기판도 가변 상태는 각각 갖는다. 기존 네이티브 경로와 같은 제한(슬롯 8,192개 이하, RAM·ROM 각각 최대 하나)을 적용한다. RV32 게스트 명령용 JIT와 독립적으로 동작한다.
+
+Intel Core Ultra 5 125H, JDK 25, LLVM 19.1.7에서 세 작업을 순차 실행했다. 각 회로는 컴파일 완료 후 40ms씩 10회 예열하고 11회 측정했다. 수치는 40ms당 사이클 수 중앙값이다.
+
+| 회로 | JVM 바이트코드 | LLVM ORC JIT | 기존 C 백엔드 |
+|---|---:|---:|---:|
+| 32비트 카운터 128개 | 115,072 | 1,276,096 | 1,256,792 |
+| seq | 8,127,680 | 591,814,080 | 588,522,480 |
+| screen | 5,102,144 | 38,780,928 | 37,490,688 |
+
+세 예제에서 LLVM과 기존 C 백엔드의 차이는 4% 이내였다. 같은 입력을 여러 사이클 유지하는 벤치마크라 컴파일 시간과 실제 게임 틱 처리량은 별도로 봐야 한다.
+
+```sh
+./gradlew llvmJitTest circuitBenchmark llvmJitBenchmark aotBenchmark --max-workers=1
+```

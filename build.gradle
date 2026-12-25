@@ -126,3 +126,20 @@ tasks.register('aotTest', Test) {
 	systemProperty 'semiconductor.aot', 'true'
 	jvmArgs '--enable-native-access=ALL-UNNAMED'
 }
+
+tasks.register('llvmJitTest', Test) {
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	filter { includeTestsMatching 'com.semiconductor.AotTest' }
+	systemProperty 'semiconductor.jit', 'true'
+	jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+tasks.register('llvmJitBenchmark', JavaExec) {
+	dependsOn testClasses
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'com.semiconductor.CircuitBenchmark'
+	systemProperty 'semiconductor.jit', 'true'
+	jvmArgs '--enable-native-access=ALL-UNNAMED'
+}

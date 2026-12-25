@@ -138,9 +138,17 @@ input [8:0]  key     // 마지막 키의 {눌림, 문자}. 방향키는 0x80..0x
 
 [버전별 최적화 이력과 네이티브 벤치마크](optimization.md)
 
+## Verilog 회로의 LLVM JIT
+
+Linux에서 같은 LLVM 설치본의 `llvm-config`, Clang, `libLLVM.so`를 준비하고 게임을 실행하는 JVM에 `-Dsemiconductor.jit=true --enable-native-access=ALL-UNNAMED`를 추가합니다. 멀티플레이에서는 서버에 설정합니다. Linux x86-64, JDK 25, LLVM 19에서 검증했습니다.
+
+기존 Verilog 칩을 그대로 사용합니다. PCB를 연결하면 백그라운드에서 검증된 회로를 C와 LLVM IR로 변환하고 LLVM ORC로 컴파일합니다. 준비 중이거나 컴파일과 검증에 실패하면 JVM에서 실행합니다. `-Dsemiconductor.aot=true`도 함께 주면 기존 GCC·Clang 후보와 비교해 회로별로 가장 빠른 코드를 선택합니다. RV32 CPU 가속은 별도 AOT 옵션을 사용합니다.
+
 ## RV32IM CPU 칩
 
 `chipc build examples/rv32`로 [예제 펌웨어](examples/rv32/README.md)를 패키징할 수 있습니다. PCB에서 바이너리를 직접 실행하며 키보드, 4비트 입출력, 256×256 화면을 지원합니다. 이 기능은 이 소스에서 빌드한 모드와 chipc가 필요합니다. 이 칩에서 [Doom을 돌리는 예제](examples/doom/README.md)도 있습니다. 그 폴더는 GPL-2.0-or-later입니다. [Linux를 부팅하는 칩](examples/linux/README.md)도 만들 수 있습니다. Linux PC에 GCC나 Clang이 있으면 JVM 옵션 `-Dsemiconductor.aot=true`로 이 칩들을 더 빠르게 실행할 수 있습니다.
+
+[외장 DRAM과 Sv32 CPU](examples/sv32/README.md)를 따로 제작해 PCB에서 연결할 수도 있습니다. 예제 펌웨어로 가상 메모리에 한 줄을 저장하고 다시 읽을 수 있습니다. [Sv32 Linux 부팅](examples/sv32-linux/README.md)도 지원합니다.
 
 ## ROM 칩
 
@@ -148,8 +156,6 @@ Verilog 없이 바이트 표만 담은 칩을 만들 수 있습니다(최대 8 M
 
 ```toml
 name = "video"
-[외장 DRAM과 Sv32 CPU](examples/sv32/README.md)를 따로 제작해 PCB에서 연결할 수도 있습니다. 예제 펌웨어로 가상 메모리에 한 줄을 저장하고 다시 읽을 수 있습니다. [Sv32 Linux 부팅](examples/sv32-linux/README.md)도 지원합니다.
-
 process = "28nm"
 package = "BGA256"
 
