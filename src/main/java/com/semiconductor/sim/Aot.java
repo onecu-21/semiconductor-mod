@@ -154,10 +154,9 @@ final class Aot {
 				}
 			}
 		}
-		// Native batches leave combinational slots at the last pre-edge value.
-		long[] expected = b.values.clone();
+		// Native batches only write registers back.
 		reference.clock();
-		for (var ff : b.ffs) expected[ff.stateSlot] = b.values[ff.stateSlot];
+		long[] expected = b.values.clone();
 		long[] expectedRam = ram == null ? null : ram.clone();
 		var memories = b.memories.toArray(Circuit.Memory[]::new);
 		record Candidate(String name, Aot code, long[] times) {}
@@ -182,7 +181,8 @@ final class Aot {
 				int done = candidate.code.run(b.values, memories, b.roms, cycles, start + 30_000_000_000L, port, pixels);
 				long elapsed = System.nanoTime() - start;
 				if (done != cycles || !Arrays.equals(expectedPixels, pixels)
-						|| !Arrays.equals(expected, b.values) || !Arrays.equals(expectedRam, ram)) {
+						|| b.ffs.stream().anyMatch(ff -> b.values[ff.stateSlot] != expected[ff.stateSlot])
+						|| !Arrays.equals(expectedRam, ram)) {
 					LOG.log(System.Logger.Level.WARNING, candidate.name + " failed verification, skipping");
 					it.remove();
 				} else if (round >= 0) {
@@ -250,9 +250,11 @@ final class Aot {
 		var ram = memories.length == 0 ? MemorySegment.NULL : MemorySegment.ofArray(memories[0].words);
 		var rom = roms.isEmpty() ? MemorySegment.NULL : MemorySegment.ofArray(roms.getFirst());
 		var frame = pixels == null ? MemorySegment.NULL : MemorySegment.ofArray(pixels);
+		// Small circuits take longer batches, so that the calls cost less.
+		int size = Math.clamp(65536 / values.length, 64, 4096);
 		int done = 0;
 		do {
-			int count = Math.min(64, cycles - done);
+			int count = Math.min(size, cycles - done);
 			try {
 				batch.invokeExact(v, ram, rom, frame, port, count);
 			} catch (Throwable failure) {

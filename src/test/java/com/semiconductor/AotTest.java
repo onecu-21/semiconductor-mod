@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,81 @@ class AotTest {
 		a.run(101, System.nanoTime() + 1_000_000_000L);
 		assertEquals(101, a.saveState()[0]);
 		assertEquals(0, b.saveState()[0]);
+	}
+
+	@Test
+	void idleDisplayStillDrawsAndCallbacksRunEveryCycle() {
+		int[] port = new int[35];
+		port[34] = port[24] = port[0] = 1; // write color 1 at (1, 0)
+		var net = new Netlist(List.of(new Netlist.Port("screen", false, port)), List.of(), Map.of());
+		Circuit circuit = Circuit.hybrid(net, new int[0]);
+		if (Boolean.getBoolean("semiconductor.aot")) assertTrue(circuit.awaitNative());
+		int[] pixels = new int[1024];
+		Arrays.fill(pixels, -1);
+		long deadline = System.nanoTime() + 1_000_000_000L;
+		assertEquals(0, circuit.runFrame(0, deadline, 0, pixels));
+		assertEquals(-1, pixels[1]);
+		assertEquals(10_000, circuit.runFrame(10_000, deadline, 0, pixels));
+		assertEquals(1, pixels[1]);
+		assertEquals(-1, pixels[0]);
+		int[] calls = {0};
+		circuit.run(257, deadline, () -> calls[0]++);
+		assertEquals(257, calls[0]);
+	}
+
+	@Test
+	void memoryOnlyChangesPreventSkipping() {
+		int[] clock = {2};
+		var ram = new Netlist.Cell("ram", "$mem_v2", Map.of("RD_DATA", new int[0], "WR_CLK", clock,
+				"WR_EN", new int[] {1, 0}, "WR_ADDR", new int[] {0}, "WR_DATA", new int[] {3, 1}),
+				Map.of("WIDTH", "10", "SIZE", "1", "ABITS", "1", "WR_PORTS", "1"));
+		var net = new Netlist(List.of(new Netlist.Port("data", true, new int[] {3})), List.of(ram), Map.of());
+		Circuit circuit = Circuit.hybrid(net, clock);
+		if (Boolean.getBoolean("semiconductor.aot")) assertTrue(circuit.awaitNative());
+		for (long data : new long[] {1, 1, 0, 0, 1}) {
+			circuit.setInput(0, data);
+			assertEquals(8193, circuit.run(8193, System.nanoTime() + 1_000_000_000L));
+			assertArrayEquals(new long[] {data}, circuit.saveState());
+		}
+	}
+
+	@Test
+	void periodicCounterWrapsAcrossBatchBoundaries() {
+		Netlist net = SimulationTest.chip("counter4").netlist();
+		Circuit circuit = Circuit.hybrid(net, net.port("clk").bits());
+		if (Boolean.getBoolean("semiconductor.aot")) assertTrue(circuit.awaitNative());
+		assertEquals(8195, circuit.run(8195, System.nanoTime() + 1_000_000_000L));
+		assertEquals(3, circuit.output(0));
+	}
+
+	/** Skipping cycles must not be visible: compare with stepping one edge at a time. */
+	@Test
+	void idleCircuitsMatchSteppingEveryCycle() {
+		for (String name : new String[] {"seq", "counter4", "screen", "rom", "keys"}) {
+			var chip = SimulationTest.chip(name);
+			Netlist net = chip.netlist();
+			int[] clock = chip.spec().pins().stream().filter(p -> p.clock())
+					.flatMapToInt(p -> Arrays.stream(net.port(p.name()).bits())).toArray();
+			Circuit reference = Circuit.compile(net, clock);
+			Circuit fast = Circuit.hybrid(net, clock);
+			if (Boolean.getBoolean("semiconductor.aot")) assertTrue(fast.awaitNative(), name);
+			int inputs = (int) net.ports().stream().filter(Netlist.Port::input).count();
+			Random random = new Random(3);
+			for (int i = 0; i < 200; i++) {
+				for (int input = 0; input < inputs; input++) {
+					long value = random.nextBoolean() ? 0 : random.nextInt(4) == 0 ? -1L : random.nextLong();
+					reference.setInput(input, value);
+					fast.setInput(input, value);
+				}
+				reference.settle();
+				for (int cycle = 0; cycle < 300; cycle++) reference.clock();
+				assertEquals(300, fast.run(300, System.nanoTime() + 1_000_000_000L), name);
+				assertArrayEquals(reference.saveState(), fast.saveState(), name);
+				for (int output = 0; output < net.ports().size() - inputs; output++) {
+					assertEquals(reference.output(output), fast.output(output), name);
+				}
+			}
+		}
 	}
 
 	@Test

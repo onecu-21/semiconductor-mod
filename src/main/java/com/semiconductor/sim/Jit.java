@@ -24,6 +24,9 @@ final class Jit {
 		void settle(long[] values, Object[] refs);
 
 		void clock(long[] values, long[] next, Object[] refs);
+
+		/** Execute a positive number of edges, settling after each edge. */
+		void batch(long[] values, long[] next, Object[] refs, int cycles);
 	}
 
 	/** Larger circuits stay interpreted. */
@@ -41,6 +44,7 @@ final class Jit {
 	private static final int V = 0;
 	private static final int NEXT = 1;
 	private static final int REFS = 2;
+	private static final MethodTypeDesc SETTLE = MethodTypeDesc.of(ConstantDescs.CD_void, LONGS, OBJECTS);
 	private static final MethodTypeDesc CHUNK = MethodTypeDesc.of(ConstantDescs.CD_void, LONGS, LONGS, OBJECTS);
 
 	/** One piece of straight-line code with a rough upper bound of its size. */
@@ -206,18 +210,27 @@ final class Jit {
 					});
 				}
 			}
-			type.withMethodBody("settle", MethodTypeDesc.of(ConstantDescs.CD_void, LONGS, OBJECTS), ClassFile.ACC_PUBLIC, code -> {
+			type.withMethodBody("settle", SETTLE, ClassFile.ACC_PUBLIC, code -> {
 				for (int i = 0; i < logic.size(); i++) {
 					code.aload(1).aconst_null().aload(2).invokestatic(THIS, "logic" + i, CHUNK);
 				}
 				code.return_();
 			});
-			type.withMethodBody("clock", MethodTypeDesc.of(ConstantDescs.CD_void, LONGS, LONGS, OBJECTS), ClassFile.ACC_PUBLIC, code -> {
+			type.withMethodBody("clock", CHUNK, ClassFile.ACC_PUBLIC, code -> {
 				for (int i = 0; i < clocked.size(); i++) {
 					code.aload(1).aload(2).aload(3).invokestatic(THIS, "edge" + i, CHUNK);
 				}
 				code.return_();
 			});
+			// Keep both calls monomorphic even when many different boards run on one JVM.
+			type.withMethodBody("batch", MethodTypeDesc.of(ConstantDescs.CD_void, LONGS, LONGS, OBJECTS, ConstantDescs.CD_int),
+					ClassFile.ACC_PUBLIC, code -> {
+						Label loop = code.newLabel();
+						code.labelBinding(loop);
+						code.aload(0).aload(1).aload(2).aload(3).invokevirtual(THIS, "clock", CHUNK);
+						code.aload(0).aload(1).aload(3).invokevirtual(THIS, "settle", SETTLE);
+						code.iinc(4, -1).iload(4).ifgt(loop).return_();
+					});
 		});
 		try {
 			Class<?> compiled = MethodHandles.lookup().defineHiddenClass(bytes, true).lookupClass();

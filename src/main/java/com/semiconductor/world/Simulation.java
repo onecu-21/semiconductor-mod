@@ -21,7 +21,7 @@ final class Simulation {
 	/** CPU time one board may use per tick; it slows down rather than lag the game. */
 	private static final long BUDGET_NANOS = 40_000_000;
 	private static final ExecutorService WORKERS = Executors.newFixedThreadPool(
-			Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() - 1)), task -> {
+			Math.clamp(Runtime.getRuntime().availableProcessors() - 2, 1, 4), task -> {
 				Thread thread = new Thread(task, "semiconductor-sim");
 				thread.setDaemon(true);
 				return thread;

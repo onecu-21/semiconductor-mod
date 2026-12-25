@@ -24,7 +24,6 @@ final class NativeSource {
 			    return mod ? r : q;
 			}
 			void simulate(U *restrict v,U *restrict ram,uint8_t *restrict rom,uint32_t *pixels,int port,int count){
-			while(count--){
 			""";
 
 	static String generate(Circuit.Builder b) {
@@ -36,6 +35,17 @@ final class NativeSource {
 				async.put(cell, b.ffs.get(index++));
 			}
 		}
+		// Every slot is a local, so that the compiler can keep it in a register or drop it.
+		// Only inputs and registers live outside a batch; the caller settles the logic again.
+		boolean[] loaded = new boolean[b.slots];
+		for (int slot : b.inputSlots) loaded[slot] = true;
+		for (var ff : b.ffs) loaded[ff.stateSlot] = true;
+		for (int i = 1; i < b.slots; i++) {
+			c.append("U s").append(i);
+			if (loaded[i]) c.append("=v[").append(i).append(']');
+			c.append(";\n");
+		}
+		c.append("while(count--){\n");
 		for (int i : b.sorted) {
 			var cell = b.origins.get(i);
 			var reads = b.reads.get(i);
@@ -50,7 +60,7 @@ final class NativeSource {
 				case "$adff", "$adffe" -> {
 					var ff = async.get(cell);
 					value = "(" + read(ff.asyncReset) + "==" + literal(ff.asyncOn) + "?" + literal(ff.asyncValue)
-							+ ":v[" + ff.stateSlot + "])";
+							+ ":s" + ff.stateSlot + ")";
 				}
 				default -> {
 					if (reads.size() > 129) return null;
@@ -59,7 +69,7 @@ final class NativeSource {
 					value = "((U)(" + value + ") & " + literal(Signal.mask(cell.pin("Y").length)) + ")";
 				}
 			}
-			c.append("v[").append(out).append("]=").append(value).append(";\n");
+			c.append('s').append(out).append('=').append(value).append(";\n");
 			if (c.length() > 2_000_000) return null;
 		}
 		c.append("if(pixels) switch(port){\n");
@@ -74,7 +84,7 @@ final class NativeSource {
 		c.append("}\n");
 		for (var ff : b.ffs) {
 			String d = read(ff.d);
-			String old = "v[" + ff.stateSlot + "]";
+			String old = "s" + ff.stateSlot;
 			String enabled = ff.enable == null ? "1" : read(ff.enable) + "==" + literal(ff.enableOn);
 			if (ff.enable != null) d = "(" + enabled + "?" + d + ":" + old + ")";
 			if (ff.syncReset != null) {
@@ -92,13 +102,18 @@ final class NativeSource {
 			for (int p = 0; p < m.writeEnable.length; p++) {
 				c.append("{U en=").append(read(m.writeEnable[p])).append(",a=").append(read(m.writeAddress[p]))
 						.append('-').append(literal(m.offset)).append("; if(en && a<").append(m.words.length)
-						.append(") ram[a]=(ram[a]&~en)|(").append(read(m.writeData[p])).append("&en);}\n");
+						.append(") ram[a]=(ram[a]&~en)|(").append(read(m.writeData[p]))
+						.append("&en);}\n");
 			}
 		}
 		for (var ff : b.ffs) {
-			c.append("v[").append(ff.stateSlot).append("]=next").append(ff.stateSlot).append(";\n");
+			c.append('s').append(ff.stateSlot).append("=next").append(ff.stateSlot).append(";\n");
 		}
-		return c.append("}}\n").toString();
+		c.append("}\n");
+		for (var ff : b.ffs) {
+			c.append("v[").append(ff.stateSlot).append("]=s").append(ff.stateSlot).append(";\n");
+		}
+		return c.append("}\n").toString();
 	}
 
 	private static String literal(long value) {
@@ -108,10 +123,10 @@ final class NativeSource {
 	private static String read(Signal s) {
 		StringBuilder value = new StringBuilder("(").append(literal(s.constant()));
 		if (s.broadcast()) {
-			return "((0ULL-((v[" + s.slot[0] + "]>>" + s.from(0) + ")&1))&" + literal(Signal.mask(s.width)) + ")";
+			return "((0ULL-((s" + s.slot[0] + ">>" + s.from(0) + ")&1))&" + literal(Signal.mask(s.width)) + ")";
 		}
 		for (int i = 0; i < s.runs(); i++) {
-			value.append("|(((v[").append(s.slot[i]).append("]>>").append(s.from(i)).append(")&")
+			value.append("|(((s").append(s.slot[i]).append(">>").append(s.from(i)).append(")&")
 					.append(literal(s.runMask(i))).append(")<<").append(s.to(i)).append(')');
 		}
 		return value.append(')').toString();

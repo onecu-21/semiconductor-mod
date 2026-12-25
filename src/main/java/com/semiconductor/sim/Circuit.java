@@ -163,17 +163,7 @@ public final class Circuit {
 			return;
 		}
 		for (int i = 0; i < ffs.length; i++) {
-			Ff ff = ffs[i];
-			long state = v[ff.stateSlot];
-			boolean enabled = ff.enable == null || ff.enable.read(v) == ff.enableOn;
-			if (ff.asyncReset != null && ff.asyncReset.read(v) == ff.asyncOn) {
-				state = ff.asyncValue;
-			} else if (ff.syncReset != null && ff.syncReset.read(v) == ff.syncOn && (enabled || !ff.enableGatesReset)) {
-				state = ff.syncValue;
-			} else if (enabled) {
-				state = ff.d.read(v);
-			}
-			next[i] = state;
+			next[i] = nextState(ffs[i], v);
 		}
 		// Memory writes use the values from before the edge, like the registers.
 		for (Memory m : memories) {
@@ -193,6 +183,41 @@ public final class Circuit {
 			v[ffs[i].stateSlot] = next[i];
 		}
 		settle();
+	}
+
+	private static long nextState(Ff ff, long[] v) {
+		boolean enabled = ff.enable == null || ff.enable.read(v) == ff.enableOn;
+		if (ff.asyncReset != null && ff.asyncReset.read(v) == ff.asyncOn) {
+			return ff.asyncValue;
+		}
+		if (ff.syncReset != null && ff.syncReset.read(v) == ff.syncOn && (enabled || !ff.enableGatesReset)) {
+			return ff.syncValue;
+		}
+		return enabled ? ff.d.read(v) : v[ff.stateSlot];
+	}
+
+	/**
+	 * Whether the next edge would change no register and no memory word. With
+	 * fixed inputs, no later edge would either. The logic must be settled.
+	 */
+	private boolean still() {
+		long[] v = values;
+		for (Ff ff : ffs) {
+			if (nextState(ff, v) != v[ff.stateSlot]) {
+				return false;
+			}
+		}
+		for (Memory m : memories) {
+			for (int port = 0; port < m.writeEnable.length; port++) {
+				long enable = m.writeEnable[port].read(v);
+				long address = m.writeAddress[port].read(v) - m.offset;
+				if (enable != 0 && address >= 0 && address < m.words.length
+						&& ((m.writeData[port].read(v) ^ m.words[(int) address]) & enable) != 0) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -313,11 +338,27 @@ public final class Circuit {
 
 	/** Like {@link #run(int, long)}, calling {@code sample} on the settled logic of every cycle. */
 	public int run(int cycles, long deadlineNanos, Runnable sample) {
+		settle();
 		if (sample == null) {
+			// Probe a single edge at tick entry. Comparing whole batches would
+			// mistake periodic circuits for idle ones and inhibit loop optimization.
+			if (cycles > 1 && still()) return cycles;
 			int done = nativeRun(cycles, deadlineNanos, -1, null);
 			if (done > 0) return done;
+			if (kernel != null) {
+				while (done < cycles) {
+					int count = Math.min(64, cycles - done);
+					kernel.batch(values, next, refs, count);
+					done += count;
+					if (System.nanoTime() - deadlineNanos > 0) break;
+				}
+				return done;
+			}
 		}
-		settle();
+		return runSettled(cycles, deadlineNanos, sample);
+	}
+
+	private int runSettled(int cycles, long deadlineNanos, Runnable sample) {
 		for (int i = 0; i < cycles; i++) {
 			if (sample != null) sample.run();
 			clock();
@@ -332,14 +373,21 @@ public final class Circuit {
 		if ((width != 35 && width != 41) || pixels.length != 1 << (width - 25)) {
 			throw new IllegalArgumentException("display buffer does not match port");
 		}
+		settle();
+		if (cycles > 1 && still()) {
+			drawPixel(port, width, pixels);
+			return cycles;
+		}
 		int done = nativeRun(cycles, deadlineNanos, port, pixels);
 		if (done > 0) return done;
-		return run(cycles, deadlineNanos, () -> {
-			long value = output(port);
-			if ((value >>> (width - 1)) != 0) {
-				pixels[(int) (value >>> 24) & (pixels.length - 1)] = (int) value & 0xffffff;
-			}
-		});
+		return runSettled(cycles, deadlineNanos, () -> drawPixel(port, width, pixels));
+	}
+
+	private void drawPixel(int port, int width, int[] pixels) {
+		long value = output(port);
+		if ((value >>> (width - 1)) != 0) {
+			pixels[(int) (value >>> 24) & (pixels.length - 1)] = (int) value & 0xffffff;
+		}
 	}
 
 	private int nativeRun(int cycles, long deadlineNanos, int port, int[] pixels) {

@@ -1,10 +1,13 @@
 package com.semiconductor;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
+import java.util.zip.ZipInputStream;
 
 import com.semiconductor.sim.Circuit;
 import com.semiconductor.sim.Netlist;
@@ -28,17 +31,35 @@ public final class CircuitBenchmark {
 		return new Netlist(List.of(new Netlist.Port("clk", true, new int[] {2})), cells, Map.of());
 	}
 
+	// The history runner puts one revision of the simulator on the class path.
+	// Read the same netlists directly, independent of that revision's chip metadata.
+	private static Netlist fixture(String name) throws IOException {
+		try (var zip = new ZipInputStream(CircuitBenchmark.class.getResourceAsStream("/chips/" + name + ".chip"))) {
+			for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+				if (entry.getName().equals("netlist.json")) {
+					return Netlist.parse(new String(zip.readAllBytes(), StandardCharsets.UTF_8), name);
+				}
+			}
+		}
+		throw new IOException("Missing netlist in " + name);
+	}
+
+	private static final boolean INTERPRET = Boolean.getBoolean("benchmark.interpret");
+	private static final boolean CALLBACK = Boolean.getBoolean("benchmark.callback");
+
 	private static Circuit build(Netlist net, int[] clock) {
+		if (INTERPRET) return Circuit.compile(net, clock);
 		if (!Boolean.getBoolean("semiconductor.aot")) return Circuit.compile(net, clock).jit();
 		Circuit circuit = Circuit.hybrid(net, clock);
 		if (!circuit.awaitNative()) throw new AssertionError("No working native compiler");
 		return circuit;
 	}
 
-	public static void main(String[] args) {
+	public static void main(String[] args) throws IOException {
 		measure("128 counters", build(counters(128), new int[] {2}), null);
 		for (String name : List.of("seq", "screen")) {
-			Netlist net = SimulationTest.chip(name).netlist();
+			if (name.equals("screen") && Boolean.getBoolean("benchmark.noDisplay")) continue;
+			Netlist net = fixture(name);
 			Circuit circuit = build(net, net.port("clk").bits());
 			if (name.equals("seq")) {
 				var inputs = net.ports().stream().filter(Netlist.Port::input).map(Netlist.Port::name).toList();
@@ -57,13 +78,18 @@ public final class CircuitBenchmark {
 	}
 
 	private static void measure(String name, Circuit circuit, int[] pixels) {
-		if (!circuit.compiled()) {
+		if (!INTERPRET && !circuit.compiled()) {
 			throw new AssertionError(name);
 		}
+		Runnable sample = () -> {
+			long value = circuit.output(0);
+			if ((value >>> 34) != 0) pixels[(int) (value >>> 24) & 1023] = (int) value & 0xffffff;
+		};
 		int[] counts = new int[11];
 		for (int i = -10; i < counts.length; i++) {
 			long deadline = System.nanoTime() + 40_000_000;
 			int cycles = pixels == null ? circuit.run(Integer.MAX_VALUE, deadline)
+					: CALLBACK ? circuit.run(Integer.MAX_VALUE, deadline, sample)
 					: circuit.runFrame(Integer.MAX_VALUE, deadline, 0, pixels);
 			if (i >= 0) {
 				counts[i] = cycles;
