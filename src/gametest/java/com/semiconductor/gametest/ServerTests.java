@@ -99,6 +99,39 @@ public class ServerTests {
 	}
 
 	@GameTest
+	public void rv32FirmwareDrivesDisplayAndRedstone(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "rv32");
+		helper.setBlock(BENCH.east(), Content.DISPLAY);
+		helper.setBlock(BENCH.west(), Blocks.REDSTONE_BLOCK);
+		bench.act(player, BoardAction.CONNECT, Direction.WEST.get3DDataValue(), pin(bench, "gpio_in"), 0, 4);
+		bench.act(player, BoardAction.CONNECT, Direction.NORTH.get3DDataValue(), pin(bench, "gpio_out"), 0, 4);
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "screen"), 0, BoardDesign.WIDE_DISPLAY_WIDTH);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(bench.powered(), "RV32IM board did not start");
+		DisplayBlockEntity display = helper.getBlockEntity(BENCH.east(), DisplayBlockEntity.class);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(bench.signal(Direction.NORTH) == 15
+						&& display.pixel(31, 6) == 0x1f0655, "firmware output missing"))
+				.thenExecute(() -> helper.setBlock(BENCH.west(), Blocks.AIR))
+				.thenWaitUntil(() -> helper.assertTrue(bench.signal(Direction.NORTH) == 0, "firmware input did not update"))
+				.thenExecute(() -> {
+					var registries = helper.getLevel().registryAccess();
+					var tag = bench.saveWithFullMetadata(registries);
+					long[] state = tag.getLongArray("state").orElseThrow();
+					// Mark pixel (31, 6) in the saved RAM. The firmware never repaints after its
+					// first pass, so the mark only shows up if the reloaded CPU resumes.
+					int word = 0xc0000 / 4 + 256 * 6 + 31;
+					int shift = (word & 1) * 32;
+					state[32 + word / 2] = state[32 + word / 2] & ~(0xffffffffL << shift) | 0xabcdefL << shift;
+					tag.putLongArray("state", state);
+					helper.getLevel().setBlockEntity(BlockEntity.loadStatic(helper.absolutePos(BENCH), bench.getBlockState(), tag, registries));
+				})
+				.thenWaitUntil(() -> helper.assertTrue(display.pixel(31, 6) == 0xabcdef, "CPU did not resume from the saved state"))
+				.thenSucceed();
+	}
+
+	@GameTest
 	public void chipDrawsOnTheDisplay(GameTestHelper helper) {
 		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		WorkbenchBlockEntity bench = bench(helper, player, "screen");

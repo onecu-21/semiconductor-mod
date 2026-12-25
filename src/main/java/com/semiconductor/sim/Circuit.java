@@ -402,6 +402,11 @@ public final class Circuit {
 		return 0;
 	}
 
+	/** Whether clock edges can change anything. */
+	public boolean clocked() {
+		return ffs.length > 0 || memories.length > 0;
+	}
+
 	/** Register and memory contents, for saving. */
 	public long[] saveState() {
 		int size = ffs.length;

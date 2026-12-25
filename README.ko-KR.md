@@ -138,6 +138,10 @@ input [8:0]  key     // 마지막 키의 {눌림, 문자}. 방향키는 0x80..0x
 
 [버전별 최적화 이력과 네이티브 벤치마크](optimization.md)
 
+## RV32IM CPU 칩
+
+`chipc build examples/rv32`로 [예제 펌웨어](examples/rv32/README.md)를 패키징할 수 있습니다. PCB에서 바이너리를 직접 실행하며 키보드, 4비트 입출력, 256×256 화면을 지원합니다. 이 기능은 이 소스에서 빌드한 모드와 chipc가 필요합니다.
+
 ## ROM 칩
 
 Verilog 없이 바이트 표만 담은 칩을 만들 수 있습니다(최대 8 MiB).

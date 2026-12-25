@@ -148,6 +148,10 @@ interpreting it.
 
 [Optimization history and native benchmarks (Korean)](optimization.md)
 
+## RV32IM processor chips
+
+Run `chipc build examples/rv32` with the tool and mod built from this checkout. The [example](examples/rv32) runs a bare-metal RV32IM binary on the PCB with 4-bit GPIO, a 64-bit keyboard input and a 256×256 framebuffer. Wire `screen` directly to a 41-bit display connector.
+
 ## ROM chips
 
 A chip can be nothing but a table of bytes, up to 8 MiB, with no Verilog:

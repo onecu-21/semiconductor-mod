@@ -1,0 +1,13 @@
+name = "RV32_Pixels"
+process = "3nm"
+package = "QFP144"
+
+[rv32im]
+file = "program.bin"
+
+[pins]
+gpio_in = "1..4"
+gpio_out = "5..8"
+keys = "9..72"
+screen = "73..113"
+status = "114..117"

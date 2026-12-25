@@ -6,3 +6,4 @@ for dir in verilog/*/; do
     name=$(basename "$dir")
     ../../tool/target/release/chipc build "$dir" -o "resources/chips/$name.chip"
 done
+../../tool/target/release/chipc build ../../examples/rv32 -o resources/chips/rv32.chip

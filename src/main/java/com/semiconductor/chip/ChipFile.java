@@ -9,19 +9,32 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.zip.ZipInputStream;
+import java.util.stream.IntStream;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import com.semiconductor.sim.Circuit;
 import com.semiconductor.sim.Netlist;
+import com.semiconductor.sim.Rv32;
 import com.semiconductor.sim.SimException;
 
 /**
  * A validated {@code .chip} file. Nothing in it is trusted: the spec is derived
  * from the netlist here, and the netlist must compile.
  */
-public record ChipFile(ChipSpec spec, Netlist netlist) {
+public record ChipFile(ChipSpec spec, Netlist netlist, byte[] program) {
+	public ChipFile(ChipSpec spec, Netlist netlist) {
+		this(spec, netlist, null);
+	}
+
+	// Firmware chips have a fixed interface. Never take CPU wiring from an uploaded netlist.
+	private static final List<ChipSpec.Pin> CPU_PINS = List.of(
+			new ChipSpec.Pin("gpio_in", true, 4, false),
+			new ChipSpec.Pin("gpio_out", false, 4, false),
+			new ChipSpec.Pin("keys", true, 64, false),
+			new ChipSpec.Pin("screen", false, 41, false),
+			new ChipSpec.Pin("status", false, 4, false));
 	public static final int MAX_BYTES = 1 << 23;
 	private static final int MAX_UNPACKED = 32 << 20;
 
@@ -32,6 +45,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		String manifest = null;
 		String json = null;
 		byte[] rom = null;
+		byte[] program = null;
 		int budget = MAX_UNPACKED;
 		try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
 			for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
@@ -42,6 +56,8 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 				}
 				if (entry.getName().equals("manifest.json")) {
 					manifest = new String(bytes, StandardCharsets.UTF_8);
+				} else if (entry.getName().equals("program.bin")) {
+					program = bytes;
 				} else if (entry.getName().equals("rom.bin")) {
 					rom = bytes;
 				} else if (entry.getName().equals("netlist.json")) {
@@ -51,11 +67,11 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		} catch (IOException | IllegalArgumentException e) {
 			throw new SimException("not a .chip file");
 		}
-		if (manifest == null || json == null) {
+		if (manifest == null) {
 			throw new SimException("not a .chip file");
 		}
 		try {
-			return read(JsonParser.parseString(manifest).getAsJsonObject(), json, rom, hash(data));
+			return read(JsonParser.parseString(manifest).getAsJsonObject(), json, rom, program, hash(data));
 		} catch (SimException e) {
 			throw e;
 		} catch (RuntimeException | StackOverflowError e) {
@@ -63,8 +79,9 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		}
 	}
 
-	private static ChipFile read(JsonObject manifest, String json, byte[] rom, String hash) {
-		if (manifest.get("format").getAsInt() != 1) {
+	private static ChipFile read(JsonObject manifest, String json, byte[] rom, byte[] program, String hash) {
+		int format = manifest.get("format").getAsInt();
+		if (format != 1 && format != 2) {
 			throw new SimException("unsupported .chip format; update the mod or chipc");
 		}
 		String name = manifest.get("name").getAsString();
@@ -73,6 +90,23 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		}
 		Process process = Process.of(manifest.get("process").getAsString());
 		ChipPackage chipPackage = ChipPackage.of(manifest.get("package").getAsString());
+		if (format == 2) {
+			if (!"rv32im".equals(manifest.get("top").getAsString()) || json != null || rom != null
+					|| program == null || program.length < 4 || program.length > Rv32.KEYS) {
+				throw new SimException("invalid RV32IM firmware");
+			}
+			List<Netlist.Port> ports = new ArrayList<>();
+			int next = 2;
+			for (var pin : CPU_PINS) {
+				ports.add(new Netlist.Port(pin.name(), pin.input(), IntStream.range(next, next + pin.width()).toArray()));
+				next += pin.width();
+			}
+			if (next - 2 > chipPackage.pins) throw new SimException("RV32IM needs 117 pins");
+			// Fixed CPU macro plus ROM-equivalent firmware storage, using the normal pricing rules.
+			return packaged(manifest, hash, name, process, chipPackage, CPU_PINS,
+					new Netlist(ports, List.of(), java.util.Map.of()), program, 16_000 + program.length / 8, 1);
+		}
+		if (json == null || program != null) throw new SimException("invalid circuit chip");
 		Netlist netlist = Netlist.parse(json, manifest.get("top").getAsString()).withRom(rom);
 		String clock = manifest.has("clock") && !manifest.get("clock").isJsonNull() ? manifest.get("clock").getAsString() : "";
 
@@ -99,16 +133,20 @@ public record ChipFile(ChipSpec spec, Netlist netlist) {
 		int[] clockNets = clock.isEmpty() ? new int[0] : netlist.port(clock).bits();
 		Circuit circuit = Circuit.compile(netlist, clockNets);
 
-		long gates = CellCosts.gates(netlist);
-		int depth = Math.max(1, circuit.depth());
+		return packaged(manifest, hash, name, process, chipPackage, pins, netlist, null,
+				CellCosts.gates(netlist), Math.max(1, circuit.depth()));
+	}
+
+	private static ChipFile packaged(JsonObject manifest, String hash, String name, Process process, ChipPackage chipPackage,
+			List<ChipSpec.Pin> pins, Netlist netlist, byte[] program, long gates, int depth) {
 		int area = (int) Math.min(Integer.MAX_VALUE, Math.round(gates * process.gateArea));
 		int cycles = (int) Math.max(1, Math.min(process.maxCycles, (long) process.speed * chipPackage.speed / 100 / depth));
 		if (manifest.has("cycles")) {
 			cycles = Math.max(1, Math.min(cycles, manifest.get("cycles").getAsInt()));
 		}
 		int cost = (int) Math.min(Integer.MAX_VALUE, chipPackage.cost + (gates * process.cost + 999) / 1000);
-		ChipSpec spec = new ChipSpec(hash, name, process.id, chipPackage.id, pins, netlist.cells().size(), area, cycles, cost);
-		return new ChipFile(spec, netlist);
+		ChipSpec spec = new ChipSpec(hash, name, process.id, chipPackage.id, pins, program == null ? netlist.cells().size() : 1, area, cycles, cost);
+		return new ChipFile(spec, netlist, program);
 	}
 
 	private static String hash(byte[] data) {

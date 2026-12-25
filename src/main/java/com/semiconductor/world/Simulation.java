@@ -95,6 +95,7 @@ final class Simulation {
 			}
 		};
 		long deadline = System.nanoTime() + BUDGET_NANOS;
+		board.runProcessors(frames, deadline);
 		if (displays == 1) {
 			circuit.runFrame(board.cyclesPerTick(), deadline, display, frames[display]);
 		} else {
@@ -123,6 +124,6 @@ final class Simulation {
 		if (step != null) {
 			await();
 		}
-		return board.circuit().saveState();
+		return board.saveState();
 	}
 }

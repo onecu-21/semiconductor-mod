@@ -186,7 +186,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			try {
 				simulation = new Simulation(link());
 				if (savedState != null) {
-					simulation.board.circuit().loadState(savedState);
+					simulation.board.loadState(savedState);
 				}
 			} catch (SimException e) {
 				SemiconductorMod.LOGGER.warn("Board at {} cannot start: {}", worldPosition, e.getMessage());

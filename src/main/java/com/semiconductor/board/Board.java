@@ -1,6 +1,7 @@
 package com.semiconductor.board;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,14 +11,76 @@ import com.semiconductor.chip.ChipFile;
 import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.sim.Circuit;
 import com.semiconductor.sim.Netlist;
+import com.semiconductor.sim.Rv32;
 import com.semiconductor.sim.SimException;
 
 /**
- * All chips of a board merged into one circuit that shares a clock. Circuit
+ * RTL chips share one circuit and clock. RV32IM processors exchange signals at tick boundaries. Circuit
  * inputs and outputs are the board's connectors, in the order of
  * {@link #inputs} and {@link #outputs}.
  */
-public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<BoardDesign.Connector> outputs, int cyclesPerTick) {
+public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<BoardDesign.Connector> outputs,
+		int cyclesPerTick, List<Cpu> processors) {
+
+	/** CPU pins exchange values with the linked logic at tick boundaries. */
+	public record Cpu(Rv32 core, int drive, int sense, List<Integer> displays) {
+		private void publish(Circuit circuit) {
+			circuit.setInput(drive, core.word(Rv32.GPIO_OUT) & 15);
+			circuit.setInput(drive + 1, core.stop().ordinal());
+		}
+	}
+
+	public void runProcessors(int[][] frames, long deadline) {
+		if (processors.isEmpty()) return;
+		circuit.settle();
+		// All cores sample the same pre-tick state, independent of slot order.
+		for (Cpu cpu : processors) {
+			long keys = circuit.output(cpu.sense + 1);
+			cpu.core.setWord(Rv32.KEYS, (int) keys);
+			cpu.core.setWord(Rv32.KEYS + 4, (int) (keys >>> 32));
+			cpu.core.setWord(Rv32.GPIO_IN, (int) circuit.output(cpu.sense));
+		}
+		// Clocked logic runs after the CPUs, so it keeps one share of the time budget.
+		int remaining = processors.size() + (circuit.clocked() ? 1 : 0);
+		for (Cpu cpu : processors) {
+			long now = System.nanoTime();
+			cpu.core.run(cyclesPerTick, now + (deadline - now) / remaining--);
+			cpu.publish(circuit);
+			for (int index : cpu.displays) cpu.core.copyPixels(Rv32.FRAMEBUFFER, frames[index]);
+		}
+	}
+
+	public long[] saveState() {
+		long[] logic = circuit.saveState();
+		if (processors.isEmpty()) return logic;
+		int n = logic.length;
+		for (Cpu cpu : processors) n += cpu.core.stateSize();
+		long[] state = Arrays.copyOf(logic, n);
+		int pos = logic.length;
+		for (Cpu cpu : processors) {
+			cpu.core.save(state, pos);
+			pos += cpu.core.stateSize();
+		}
+		return state;
+	}
+
+	public void loadState(long[] state) {
+		if (processors.isEmpty()) {
+			circuit.loadState(state);
+			return;
+		}
+		int pos = circuit.saveState().length;
+		int length = pos;
+		for (Cpu cpu : processors) length += cpu.core.stateSize();
+		if (state.length != length) return;
+		circuit.loadState(Arrays.copyOf(state, pos));
+		for (Cpu cpu : processors) {
+			cpu.core.restore(state, pos);
+			cpu.publish(circuit);
+			pos += cpu.core.stateSize();
+		}
+		circuit.settle();
+	}
 
 	public static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library) {
 		List<Problem> problems = Drc.check(design);
@@ -146,8 +209,41 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			ports.add(new Netlist.Port("side" + connector.side(), false, resolve(wire, driver)));
 			outputs.add(connector);
 		}
-		Circuit circuit = Circuit.hybrid(new Netlist(ports, cells, init), new int[] {clock});
-		return new Board(circuit, inputs, outputs, cycles);
+		// Internal CPU ports follow all physical connectors, preserving their indices.
+		List<Cpu> processors = new ArrayList<>();
+		for (BoardDesign.Placed placed : design.chips()) {
+			ChipFile file = files.get(placed.slot());
+			if (file.program() == null) continue;
+			int offset = offsets.get(placed.slot());
+			for (String name : List.of("gpio_out", "status")) {
+				ports.add(new Netlist.Port(name, true, shift(file.netlist().port(name).bits(), offset)));
+			}
+			for (String name : List.of("gpio_in", "keys")) {
+				ports.add(new Netlist.Port(name, false, resolve(shift(file.netlist().port(name).bits(), offset), driver)));
+			}
+			int screenIndex = file.spec().pins().stream().map(ChipSpec.Pin::name).toList().indexOf("screen");
+			var screen = new BoardDesign.PinRef(placed.slot(), screenIndex);
+			for (var wire : design.wires()) {
+				if (screen.equals(wire.a()) || screen.equals(wire.b())) {
+					throw new SimException("RV32IM screen needs a direct display connector");
+				}
+			}
+			List<Integer> displays = new ArrayList<>();
+			for (int i = 0; i < outputs.size(); i++) {
+				if (screen.equals(outputs.get(i).pin())) {
+					if (outputs.get(i).width() != BoardDesign.WIDE_DISPLAY_WIDTH) {
+						throw new SimException("RV32IM screen needs a 41-bit display connector");
+					}
+					displays.add(i);
+				}
+			}
+			int base = processors.size() * 2;
+			processors.add(new Cpu(new Rv32(file.program(), Rv32.MEMORY_BYTES), inputs.size() + base, outputs.size() + base, displays));
+		}
+		Netlist linked = new Netlist(ports, cells, init);
+		int[] clocks = {clock};
+		Circuit circuit = cells.isEmpty() ? Circuit.compile(linked, clocks) : Circuit.hybrid(linked, clocks);
+		return new Board(circuit, inputs, outputs, cycles, processors);
 	}
 
 	private static int[] bits(Map<Integer, ChipFile> files, Map<Integer, Integer> offsets, BoardDesign.PinRef ref) {

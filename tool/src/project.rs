@@ -29,15 +29,16 @@ struct Config {
     clock: Option<String>,
     sources: Option<Vec<String>>,
     pins: BTreeMap<String, toml::Value>,
-    rom: Option<Rom>,
+    rom: Option<Image>,
+    rv32im: Option<Image>,
     /// Run at exactly this many cycles per tick, if the chip is that fast.
     cycles: Option<u32>,
 }
 
-/// A chip that is only a table of bytes: no Verilog, pins `addr` and `data`.
+/// A raw byte image for a ROM or an RV32IM processor.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Rom {
+struct Image {
     file: String,
 }
 
@@ -176,6 +177,41 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         bail!("unknown package {}; choose one of {}", config.package, names.join(", "));
     };
 
+    if let Some(cpu) = &config.rv32im {
+        ensure!(config.clock.is_none() && config.sources.is_none() && config.rom.is_none() && config.top.is_none(),
+            "an RV32IM chip has no Verilog, external clock or separate ROM");
+        let program = std::fs::read(dir.join(&cpu.file)).with_context(|| format!("cannot read {}", cpu.file))?;
+        ensure!((4..=0xbfff0).contains(&program.len()), "RV32IM needs a flat image of 4 to 786416 bytes");
+        let mut ports = serde_json::Map::new();
+        for (name, direction, width) in [
+            ("gpio_in", "input", 4), ("gpio_out", "output", 4), ("keys", "input", 64),
+            ("screen", "output", 41), ("status", "output", 4),
+        ] {
+            ports.insert(name.into(), serde_json::json!({"direction": direction, "bits": vec![0; width]}));
+        }
+        let manifest = Manifest {
+            format: 2,
+            name: &config.name,
+            top: "rv32im",
+            process: &config.process,
+            package: &config.package,
+            clock: None,
+            pins: map_pins(&config, &ports, limit)?,
+            cycles: config.cycles,
+        };
+        let path = output.unwrap_or_else(|| dir.join(format!("{}.chip", config.name)));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
+        for (name, bytes) in [
+            ("manifest.json", serde_json::to_vec(&manifest)?),
+            ("chip.toml", toml_text.into_bytes()),
+            ("program.bin", program),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+            zip.write_all(&bytes)?;
+        }
+        zip.finish()?;
+        return Ok(path);
+    }
     if let Some(rom) = &config.rom {
         return build_rom(dir, output, &config, rom, &toml_text, limit);
     }
@@ -232,7 +268,7 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn build_rom(dir: &Path, output: Option<PathBuf>, config: &Config, rom: &Rom, toml_text: &str, limit: u32) -> Result<PathBuf> {
+fn build_rom(dir: &Path, output: Option<PathBuf>, config: &Config, rom: &Image, toml_text: &str, limit: u32) -> Result<PathBuf> {
     ensure!(config.clock.is_none() && config.sources.is_none(), "a ROM chip has no clock and no sources");
     let data = std::fs::read(dir.join(&rom.file)).with_context(|| format!("cannot read {}", rom.file))?;
     ensure!(!data.is_empty() && data.len() <= MAX_ROM_BYTES, "a ROM holds 1 byte to 8 MiB");

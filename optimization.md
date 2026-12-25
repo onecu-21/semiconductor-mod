@@ -144,3 +144,22 @@ ROUNDS=3 taskset -c 3 src/test/benchmark-history.sh
 마지막 명령에는 해당 커밋을 포함하는 Git 이력과 Gradle 캐시의 Gson이 필요하다. 다른 환경에서는 `GSON_JAR`로 JAR 경로를 지정하거나 `taskset -c 3`의 코어 번호를 조정할 수 있다.
 
 `aotTest`는 예제 회로 8개에서 입력 변경과 상태 복원을 거치며 출력과 메모리 값을 인터프리터와 비교한다. `aotBenchmark`는 후보별 시간과 선택 결과를 출력한다. 측정 환경이나 회로가 바뀌면 결과를 따로 기록한다.
+
+## RV32IM 전용 CPU와 오픈소스 RTL 비교 · 2026-12-25 · 미출시
+
+`5159eb5`에 RV32IM 명령어를 직접 실행하는 전용 칩을 추가한 코드에서 측정했다. [측정 스크립트](src/test/riscv/run.sh)는 결과 한 건마다 명령 8개를 쓰는 xorshift32 루프를 실행하고, 측정 구간마다 출력 횟수와 마지막 값을 검증한다. 40ms씩 10회 예열한 뒤 11회 측정한 중앙값을 구하고, 스크립트를 3회 실행한 중앙값을 적었다. 단위는 40ms당 출력 횟수다.
+
+| 코어 | 셀 수 | JVM | 네이티브 |
+|---|---:|---:|---:|
+| PicoRV32 기본 | 629 | 3,100 | 7,821 |
+| PicoRV32 배럴 시프터 | 632 | 4,497 | 11,057 |
+| VexRiscv Min | 684 | 1,752 | 5,519 |
+| VexiiRiscv 단일 이슈 | 4,527 | 258 | 1,386 |
+
+전용 RV32IM 인터프리터(Java)는 40ms당 9,346,304명령, 1,168,288출력이었다. 버스 응답 지연과 합성 방법이 코어마다 다르므로 이 표를 일반적인 CPU 성능 순위로 읽으면 안 된다. 게임의 공정 상한, 월드 틱, 렌더링은 제외했다.
+
+환경은 Intel Core Ultra 5 125H, OpenJDK 25.0.5.1, Yosys 0.52, GCC 14.2.0, Clang 19.1.7이며 CPU 코어를 고정하지 않았다. RTL은 PicoRV32 `ef203c2`, pythondata-cpu-vexriscv `642ecfe`, VexiiRiscv `628629b`를 사용했고 저장소에는 포함하지 않았다. VexRiscv Lite와 Full은 기본 합성에서 지원 폭을 넘는 셀이 생겨 제외했다.
+
+CPU와 RTL 칩이 섞인 기판에서는 CPU가 40ms 예산을 모두 쓰지 않도록, 클럭을 쓰는 RTL에 CPU 하나와 같은 몫을 남긴다. 위 측정에는 이 배분이 들어가지 않는다.
+
+`./gradlew build aotTest --offline --rerun-tasks`와 Minecraft 서버 게임 테스트 12개가 통과했다.
