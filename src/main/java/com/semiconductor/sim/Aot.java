@@ -33,7 +33,8 @@ import static java.lang.foreign.ValueLayout.JAVA_INT;
 final class Aot {
 	private record Code(Jit.Kernel jvm, CompletableFuture<Aot> nativeCode) {}
 	private static final LinkedHashMap<String, Code> CACHE = new LinkedHashMap<>(32, 0.75f, true);
-	private static final ThreadPoolExecutor COMPILER = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+	static final boolean ENABLED = Boolean.getBoolean("semiconductor.aot") && System.getProperty("os.name").equals("Linux");
+	static final ThreadPoolExecutor COMPILER = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
 			new ArrayBlockingQueue<>(4), Thread.ofPlatform().daemon().name("semiconductor-aot").factory());
 	private final MethodHandle batch;
 
@@ -42,7 +43,7 @@ final class Aot {
 	}
 
 	static void prepare(Netlist net, int[] clocks, Circuit.Builder builder, Circuit circuit) {
-		boolean enabled = Boolean.getBoolean("semiconductor.aot") && System.getProperty("os.name").equals("Linux");
+		boolean enabled = ENABLED;
 		String key = enabled + fingerprint(net, clocks);
 		Code code;
 		synchronized (CACHE) {
@@ -164,8 +165,9 @@ final class Aot {
 		for (String compiler : List.of("gcc", "clang")) {
 			for (var flags : List.of(List.of("-O3", "-march=native"), List.of("-O2"))) {
 				String name = compiler + " " + String.join(" ", flags);
-				Aot code = compile(source, compiler, flags);
-				if (code != null) candidates.add(new Candidate(name, code, new long[7]));
+				MethodHandle batch = compile(source, compiler, flags, "simulate",
+						FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT), Linker.Option.critical(true));
+				if (batch != null) candidates.add(new Candidate(name, new Aot(batch), new long[7]));
 			}
 		}
 
@@ -207,7 +209,9 @@ final class Aot {
 		return winner;
 	}
 
-	private static Aot compile(String source, String compiler, List<String> flags) {
+	/** Builds C source and links one function of it, or returns null. */
+	static MethodHandle compile(String source, String compiler, List<String> flags,
+			String function, FunctionDescriptor type, Linker.Option... options) {
 		try {
 			Path dir = Files.createTempDirectory("semiconductor-");
 			Path input = dir.resolve("kernel.c");
@@ -229,9 +233,8 @@ final class Aot {
 						process.destroyForcibly();
 					}
 				}
-				var symbol = SymbolLookup.libraryLookup(library, Arena.ofAuto()).findOrThrow("simulate");
-				return new Aot(Linker.nativeLinker().downcallHandle(symbol,
-						FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT), Linker.Option.critical(true)));
+				var symbol = SymbolLookup.libraryLookup(library, Arena.ofAuto()).findOrThrow(function);
+				return Linker.nativeLinker().downcallHandle(symbol, type, options);
 			} finally {
 				Files.deleteIfExists(library);
 				Files.deleteIfExists(input);

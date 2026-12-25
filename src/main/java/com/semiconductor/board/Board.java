@@ -272,6 +272,7 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			Rv32 core = firmware.linux() ? Rv32.linux(firmware.program(), firmware.commandLine(), firmware.ramBytes())
 					: new Rv32(firmware.program(), firmware.ramBytes());
 			if (firmware.data() != null) core.load(firmware.dataAddress(), firmware.data());
+			core.accelerate();
 			processors.add(new Cpu(core, firmware.linux() ? new Terminal() : null, inputs.size() + base, outputs.size() + base, displays));
 		}
 		Netlist linked = new Netlist(ports, cells, init);

@@ -117,7 +117,12 @@ tasks.register('aotTest', Test) {
 	testClassesDirs = sourceSets.test.output.classesDirs
 	classpath = sourceSets.test.runtimeClasspath
 	useJUnitPlatform()
-	filter { includeTestsMatching 'com.semiconductor.AotTest' }
+	filter {
+		includeTestsMatching 'com.semiconductor.AotTest'
+		includeTestsMatching 'com.semiconductor.Rv32NativeTest'
+		includeTestsMatching 'com.semiconductor.Rv32Test'
+		includeTestsMatching 'com.semiconductor.LinuxTest'
+	}
 	systemProperty 'semiconductor.aot', 'true'
 	jvmArgs '--enable-native-access=ALL-UNNAMED'
 }

@@ -29,36 +29,107 @@ public final class Rv32 {
 	public static final long MAX_ADDRESS_BYTES = 1L << 31;
 	public static final int MAX_USED_BYTES = 1 << 28;
 	/** RAM is allocated in pages of 64 KiB, on the first write. */
-	private static final int PAGE_BITS = 14;
-	private static final int PAGE_WORDS = 1 << PAGE_BITS;
-	private static final int MAX_PAGES = MAX_USED_BYTES / (PAGE_WORDS * 4);
+	static final int PAGE_BITS = 14;
+	static final int PAGE_WORDS = 1 << PAGE_BITS;
+	static final int MAX_PAGES = MAX_USED_BYTES / (PAGE_WORDS * 4);
 	private static final int HEADER = 33;
 
-	private final int[] x = new int[32];
-	private final int[][] pages;
-	private final int words;
-	private int used;
-	private int pc;
-	private Stop stop = Stop.RUNNING;
+	final int[] x = new int[32];
+	/** Null while the RAM is in {@link #memory}. */
+	int[][] pages;
+	final int words;
+	int used;
+	int maxPages = MAX_PAGES;
+	int pc;
+	Stop stop = Stop.RUNNING;
 
 	/** Where the Linux machine's RAM starts, and how long a tick lasts on its 1 MHz timer. */
 	public static final int LINUX_BASE = 0x80000000;
-	private static final long TICK_MICROS = 50_000;
+	static final long TICK_MICROS = 50_000;
 	private static final int LINUX_HEADER = 8;
 	static final int POWER_OFF = 0x5555;
 	static final int REBOOT = 0x7777;
 	/** The serial port reports itself busy beyond this many unread bytes. */
-	private static final int OUTPUT_BYTES = 1 << 13;
+	static final int OUTPUT_BYTES = 1 << 13;
 
-	private final boolean system;
-	private final int base;
-	private int mstatus, mie, mip, mtvec, mscratch, mepc, mcause, mtval;
-	private int mode = 3;
-	private boolean waiting;
-	private int reservation = -1;
-	private long mtime, mtimecmp, cycle;
-	private final java.util.ArrayDeque<Byte> input = new java.util.ArrayDeque<>();
-	private final java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+	final boolean system;
+	final int base;
+	int mstatus, mie, mip, mtvec, mscratch, mepc, mcause, mtval;
+	int mode = 3;
+	boolean waiting;
+	int reservation = -1;
+	long mtime, mtimecmp, cycle;
+	final java.util.ArrayDeque<Byte> input = new java.util.ArrayDeque<>();
+	final java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+
+	interface Loop {
+		/** Runs until the limit, the deadline, a trap or a sleep. */
+		int execute(Rv32 cpu, int limit, long deadlineNanos);
+	}
+
+	private static final Loop BARE = new Rv32Loop();
+	private static final Loop PRIVILEGED = separateLoop();
+
+	/**
+	 * The JVM optimizes a method for everything it has seen run. A second copy of the
+	 * class keeps a Linux chip from slowing down bare chips, and the other way round.
+	 */
+	private static Loop separateLoop() {
+		try (var in = Rv32Loop.class.getResourceAsStream("Rv32Loop.class")) {
+			var lookup = java.lang.invoke.MethodHandles.lookup().defineHiddenClass(in.readAllBytes(), false);
+			return (Loop) lookup.lookupClass().getDeclaredConstructor().newInstance();
+		} catch (java.io.IOException | ReflectiveOperationException | RuntimeException | LinkageError e) {
+			return BARE;
+		}
+	}
+
+	/** RAM outside the heap once native code runs this CPU, and that code. */
+	private Rv32Native.Memory memory;
+	private Rv32Native code;
+	private boolean accelerated;
+
+	/** Switches to native code when it is enabled and ready. Until then, and without a compiler, Java runs. */
+	public void accelerate() {
+		if (Rv32Native.ENABLED) {
+			accelerated = true;
+			Rv32Native.prepare(this);
+		}
+	}
+
+	/** For tests. Game ticks never wait here. */
+	public boolean awaitNative() {
+		return accelerated && Rv32Native.await(system) != null;
+	}
+
+	void use(Rv32Native code) {
+		this.code = code;
+	}
+
+	static Rv32 blank(long bytes, boolean system, long[] state) {
+		Rv32 cpu = new Rv32(new byte[0], bytes, system);
+		cpu.restore(state, 0);
+		return cpu;
+	}
+
+	long[] state() {
+		long[] state = new long[stateSize()];
+		save(state, 0);
+		return state;
+	}
+
+	private boolean present(int number) {
+		return memory != null ? memory.touched(number) : pages[number] != null;
+	}
+
+	private int get(int index) {
+		if (memory != null) return memory.get(index);
+		int[] page = pages[index >>> PAGE_BITS];
+		return page == null ? 0 : page[index & PAGE_WORDS - 1];
+	}
+
+	private int pageCount() {
+		return (words + PAGE_WORDS - 1) >>> PAGE_BITS;
+	}
 
 	public Rv32(byte[] image, long bytes) {
 		this(image, bytes, false);
@@ -96,7 +167,7 @@ public final class Rv32 {
 			throw new IllegalArgumentException("invalid RV32 memory size");
 		}
 		words = (int) (bytes / 4);
-		pages = new int[(words + PAGE_WORDS - 1) >>> PAGE_BITS][];
+		pages = new int[pageCount()][];
 		load(base, image);
 		pc = base;
 	}
@@ -119,9 +190,9 @@ public final class Rv32 {
 	}
 
 	/** The page for writing, or null when the CPU has filled its share. */
-	private int[] page(int number) {
+	int[] page(int number) {
 		int[] page = pages[number];
-		if (page == null && used < MAX_PAGES) {
+		if (page == null && used < maxPages) {
 			used++;
 			page = pages[number] = new int[PAGE_WORDS];
 		}
@@ -133,13 +204,19 @@ public final class Rv32 {
 	public int register(int index) { return x[index]; }
 
 	public int word(int address) {
-		int index = index(address);
-		int[] page = pages[index >>> PAGE_BITS];
-		return page == null ? 0 : page[index & PAGE_WORDS - 1];
+		return get(index(address));
 	}
 
 	public void setWord(int address, int value) {
 		int index = index(address);
+		if (memory != null) {
+			if (!memory.touched(index >>> PAGE_BITS)) {
+				if (used == maxPages) throw new IllegalStateException("RV32 memory limit reached");
+				used++;
+			}
+			memory.set(index, value);
+			return;
+		}
 		int[] page = page(index >>> PAGE_BITS);
 		if (page == null) throw new IllegalStateException("RV32 memory limit reached");
 		page[index & PAGE_WORDS - 1] = value;
@@ -180,12 +257,12 @@ public final class Rv32 {
 			state[at] = cycle;
 		}
 		int at = offset + header();
-		for (int number = 0; number < pages.length; number++) {
-			int[] page = pages[number];
-			if (page == null) continue;
+		for (int number = 0; number < pageCount(); number++) {
+			if (!present(number)) continue;
 			state[at++] = number;
-			for (int i = 0; i < PAGE_WORDS; i += 2) {
-				state[at++] = (long) page[i + 1] << 32 | Integer.toUnsignedLong(page[i]);
+			int first = number << PAGE_BITS;
+			for (int i = first; i < first + PAGE_WORDS; i += 2) {
+				state[at++] = (long) get(i + 1) << 32 | Integer.toUnsignedLong(get(i));
 			}
 		}
 	}
@@ -196,13 +273,13 @@ public final class Rv32 {
 		long status = state[offset] >>> 32;
 		long count = state[offset + 32];
 		if (status >= Stop.values().length || (state[offset] & 3) != 0
-				|| count < 0 || count > Math.min(MAX_PAGES, pages.length)) return -1;
+				|| count < 0 || count > Math.min(MAX_PAGES, pageCount())) return -1;
 		long size = header() + count * (1 + PAGE_WORDS / 2);
 		if (size > state.length - offset) return -1;
 		long last = -1;
 		for (int i = 0; i < count; i++) {
 			long number = state[offset + header() + i * (1 + PAGE_WORDS / 2)];
-			if (number <= last || number >= pages.length) return -1;
+			if (number <= last || number >= pageCount()) return -1;
 			last = number;
 		}
 		return (int) size;
@@ -213,7 +290,8 @@ public final class Rv32 {
 		pc = (int) state[offset];
 		stop = Stop.values()[(int) (state[offset] >>> 32)];
 		for (int i = 1; i < 32; i++) x[i] = (int) state[offset + i];
-		java.util.Arrays.fill(pages, null);
+		memory = null;
+		pages = new int[pageCount()][];
 		used = (int) state[offset + 32];
 		if (system) {
 			int at = offset + HEADER;
@@ -243,22 +321,22 @@ public final class Rv32 {
 		}
 	}
 
-	private static int multiplyDivide(int f, int a, int b) {
-		return switch (f) {
-			case 0 -> a * b;
-			case 1 -> (int) (((long) a * b) >>> 32);
-			case 2 -> (int) (((long) a * Integer.toUnsignedLong(b)) >>> 32);
-			case 3 -> (int) ((Integer.toUnsignedLong(a) * Integer.toUnsignedLong(b)) >>> 32);
-			case 4 -> b == 0 ? -1 : a / b;
-			case 5 -> b == 0 ? -1 : Integer.divideUnsigned(a, b);
-			case 6 -> b == 0 ? a : a % b;
-			default -> b == 0 ? a : Integer.remainderUnsigned(a, b);
-		};
-	}
-
 	/** Number of retired instructions. On a trap PC still points at the faulting instruction. */
 	public int run(int limit, long deadlineNanos) {
-		if (!system) return execute(limit, deadlineNanos);
+		if (accelerated && code == null) code = Rv32Native.ready(system);
+		if (code != null) {
+			if (memory == null) {
+				memory = Rv32Native.Memory.of(pages, words * 4L);
+				if (memory == null) {
+					accelerated = false;
+					code = null;
+					return run(limit, deadlineNanos);
+				}
+				pages = null;
+			}
+			return code.run(this, memory, limit, deadlineNanos);
+		}
+		if (!system) return BARE.execute(this, limit, deadlineNanos);
 		long end = mtime + TICK_MICROS;
 		int total = 0;
 		while (total < limit && stop == Stop.RUNNING) {
@@ -272,7 +350,7 @@ public final class Rv32 {
 				}
 				waiting = false;
 			}
-			int done = execute(limit - total, deadlineNanos);
+			int done = PRIVILEGED.execute(this, limit - total, deadlineNanos);
 			total += done;
 			if (System.nanoTime() - deadlineNanos >= 0) break;
 		}
@@ -289,13 +367,13 @@ public final class Rv32 {
 		else mip &= ~0x80;
 	}
 
-	private boolean interrupting() {
+	boolean interrupting() {
 		timer();
 		return (mip & mie & 0x80) != 0 && (mode < 3 || (mstatus & 8) != 0);
 	}
 
 	/** Enters the machine trap handler and returns its address. */
-	private int trap(int cause, int at, int value) {
+	int trap(int cause, int at, int value) {
 		mcause = cause;
 		mepc = at;
 		mtval = value;
@@ -306,7 +384,7 @@ public final class Rv32 {
 		return mtvec & ~3;
 	}
 
-	private int readCsr(int number) {
+	int readCsr(int number) {
 		return switch (number) {
 			case 0x300 -> mstatus;
 			case 0x301 -> 0x40101101; // RV32 IMA, U mode
@@ -325,7 +403,7 @@ public final class Rv32 {
 		};
 	}
 
-	private void writeCsr(int number, int value) {
+	void writeCsr(int number, int value) {
 		switch (number) {
 			case 0x300 -> mstatus = value;
 			case 0x304 -> mie = value;
@@ -339,11 +417,11 @@ public final class Rv32 {
 		}
 	}
 
-	private static boolean device(int address) {
+	static boolean device(int address) {
 		return address >= 0x10000000 && address < 0x12000000;
 	}
 
-	private int deviceRead(int address) {
+	int deviceRead(int address) {
 		return switch (address) {
 			case 0x10000000 -> input.isEmpty() ? 0 : input.poll() & 255;
 			case 0x10000005 -> (input.isEmpty() ? 0 : 1) | (output.size() < OUTPUT_BYTES ? 0x60 : 0);
@@ -355,7 +433,7 @@ public final class Rv32 {
 		};
 	}
 
-	private void deviceWrite(int address, int value) {
+	void deviceWrite(int address, int value) {
 		switch (address) {
 			case 0x10000000 -> {
 				if (output.size() < OUTPUT_BYTES * 2) output.write(value);
@@ -369,22 +447,8 @@ public final class Rv32 {
 		}
 	}
 
-	private static int atomic(int op, int old, int b) {
-		return switch (op) {
-			case 1 -> b;
-			case 0 -> old + b;
-			case 4 -> old ^ b;
-			case 12 -> old & b;
-			case 8 -> old | b;
-			case 16 -> Math.min(old, b);
-			case 20 -> Math.max(old, b);
-			case 24 -> Integer.compareUnsigned(old, b) < 0 ? old : b;
-			default -> Integer.compareUnsigned(old, b) > 0 ? old : b;
-		};
-	}
-
 	/** Bytes that cross a word boundary, for the Linux machine. */
-	private int readBytes(int address, int count) {
+	int readBytes(int address, int count) {
 		int value = 0;
 		for (int i = 0; i < count; i++) {
 			int at = address + i - base;
@@ -394,7 +458,7 @@ public final class Rv32 {
 		return value;
 	}
 
-	private boolean writeBytes(int address, int count, int value) {
+	boolean writeBytes(int address, int count, int value) {
 		for (int i = 0; i < count; i++) {
 			int at = address + i - base;
 			int[] page = page(at >>> 2 >>> PAGE_BITS);
@@ -406,261 +470,4 @@ public final class Rv32 {
 		return true;
 	}
 
-	private int execute(int limit, long deadlineNanos) {
-		if (stop != Stop.RUNNING) return 0;
-		int ip = pc;
-		int retired = 0;
-		int[] r = x;
-		int base = this.base;
-		boolean system = this.system;
-		int fault = 0; // mtval of a trap
-		int[][] mem = pages;
-		int[] code = null;
-		int codePage = -1, size = words;
-		Stop reason = Stop.ILLEGAL;
-		execute: while (retired < limit) {
-			if ((retired & 255) == 0) {
-				if (System.nanoTime() - deadlineNanos >= 0) {
-					reason = Stop.RUNNING;
-					break;
-				}
-				if (system) {
-					mtime++;
-					if (interrupting()) ip = trap(0x80000007, ip, 0);
-				}
-			}
-			int at = ip - base >>> 2;
-			if (at >= size) {
-				reason = Stop.FETCH_FAULT;
-				break execute;
-			}
-			if (at >>> PAGE_BITS != codePage) {
-				codePage = at >>> PAGE_BITS;
-				code = mem[codePage];
-				if (code == null) {
-					reason = Stop.ILLEGAL; // never written, so all zeros
-					break execute;
-				}
-			}
-			int ins = code[at & PAGE_WORDS - 1];
-			int next = ip + 4;
-			int rd = ins >>> 7 & 31;
-			int f = ins >>> 12 & 7;
-			int a = r[ins >>> 15 & 31];
-			int b = r[ins >>> 20 & 31];
-			int imm = ins >> 20;
-			int value;
-			switch (ins & 127) {
-				case 0x37 -> value = ins & ~4095; // LUI
-				case 0x17 -> value = ip + (ins & ~4095); // AUIPC
-				case 0x6f -> {
-					value = next;
-					next = ip + ((ins >> 31 << 20) | (ins & 0xff000) | (ins >>> 9 & 0x800) | (ins >>> 20 & 0x7fe));
-				}
-				case 0x67 -> {
-					if (f != 0) break execute;
-					value = next;
-					next = (a + imm) & ~1;
-				}
-				case 0x63 -> {
-					boolean take;
-					switch (f) {
-						case 0 -> take = a == b;
-						case 1 -> take = a != b;
-						case 4 -> take = a < b;
-						case 5 -> take = a >= b;
-						case 6 -> take = Integer.compareUnsigned(a, b) < 0;
-						case 7 -> take = Integer.compareUnsigned(a, b) >= 0;
-						default -> { break execute; }
-					}
-					if (take) next = ip + ((ins >> 31 << 12) | (ins << 4 & 0x800) | (ins >>> 20 & 0x7e0) | (rd & 30));
-					rd = 0;
-					value = 0;
-				}
-				case 0x13, 0x33 -> {
-					boolean immediate = (ins & 32) == 0;
-					int funct7 = ins >>> 25;
-					if (!immediate && funct7 == 1) {
-						value = multiplyDivide(f, a, b);
-						break;
-					}
-					if (immediate) b = imm;
-					if ((!immediate || f == 1 || f == 5) && funct7 != 0
-							&& !(funct7 == 32 && (f == 5 || f == 0 && !immediate))) break execute;
-					// Java int shifts already mask the shift count to five bits.
-					value = switch (f) {
-						case 0 -> !immediate && funct7 == 32 ? a - b : a + b;
-						case 1 -> a << b;
-						case 2 -> a < b ? 1 : 0;
-						case 3 -> Integer.compareUnsigned(a, b) < 0 ? 1 : 0;
-						case 4 -> a ^ b;
-						case 5 -> funct7 == 32 ? a >> b : a >>> b;
-						case 6 -> a | b;
-						default -> a & b;
-					};
-				}
-				case 0x03, 0x23 -> {
-					boolean store = (ins & 32) != 0;
-					if (f > 2 && (store || f != 4 && f != 5)) break execute;
-					int addr = a + (store ? (ins >> 25 << 5) | rd : imm);
-					int width = 1 << (f & 3);
-					boolean split = (addr & (width - 1)) != 0;
-					if (split && !system) {
-						reason = Stop.MISALIGNED;
-						break execute;
-					}
-					int index = addr - base >>> 2;
-					int data;
-					if (index >= size || split && (addr + width - 1 - base >>> 2) >= size) {
-						if (!system || split || !device(addr)) {
-							reason = store ? Stop.STORE_FAULT : Stop.LOAD_FAULT;
-							fault = addr;
-							break execute;
-						}
-						if (store) {
-							deviceWrite(addr, b);
-							if (stop != Stop.RUNNING) limit = retired + 1;
-							rd = 0;
-							value = 0;
-							break;
-						}
-						data = deviceRead(addr);
-					} else if (store) {
-						if (split) {
-							if (!writeBytes(addr, width, b)) {
-								reason = Stop.STORE_FAULT;
-								fault = addr;
-								break execute;
-							}
-						} else {
-							int shift = (addr & 3) * 8;
-							int mask = (-1 >>> (32 - width * 8)) << shift;
-							int[] page = mem[index >>> PAGE_BITS];
-							if (page == null) {
-								page = page(index >>> PAGE_BITS);
-								if (page == null) {
-									reason = Stop.STORE_FAULT;
-									fault = addr;
-									break execute;
-								}
-							}
-							int slot = index & PAGE_WORDS - 1;
-							page[slot] = (page[slot] & ~mask) | ((b << shift) & mask);
-							if (addr == YIELD) limit = retired + 1;
-						}
-						rd = 0;
-						value = 0;
-						break;
-					} else if (split) {
-						data = readBytes(addr, width);
-					} else {
-						int[] page = mem[index >>> PAGE_BITS];
-						data = page == null ? 0 : page[index & PAGE_WORDS - 1] >>> (addr & 3) * 8;
-					}
-					value = switch (f) {
-						case 0 -> (byte) data;
-						case 1 -> (short) data;
-						case 2 -> data;
-						case 4 -> data & 255;
-						default -> data & 65535;
-					};
-				}
-				case 0x2f -> { // A: the only core, so a reservation lasts until the next SC
-					if (!system || f != 2) break execute;
-					int op = ins >>> 27;
-					int index = a - base >>> 2;
-					if ((a & 3) != 0 || index >= size) {
-						reason = Stop.STORE_FAULT;
-						fault = a;
-						break execute;
-					}
-					int[] page = page(index >>> PAGE_BITS);
-					if (page == null) {
-						reason = Stop.STORE_FAULT;
-						fault = a;
-						break execute;
-					}
-					int slot = index & PAGE_WORDS - 1;
-					int old = page[slot];
-					if (op == 2) { // LR
-						reservation = a;
-						value = old;
-					} else if (op == 3) { // SC
-						value = reservation == a ? 0 : 1;
-						if (value == 0) page[slot] = b;
-						reservation = -1;
-					} else {
-						if (op != 1 && op % 4 != 0) break execute;
-						page[slot] = atomic(op, old, b);
-						value = old;
-					}
-				}
-				case 0x0f -> {
-					if (f != 0 && !(system && f == 1)) break execute;
-					rd = 0; // FENCE: single hart, no pending writes
-					value = 0;
-				}
-				case 0x73 -> {
-					int number = ins >>> 20;
-					if (system && f != 0) {
-						if (f == 4) break execute;
-						int operand = f > 4 ? ins >>> 15 & 31 : a;
-						value = readCsr(number);
-						if ((f & 3) == 1) writeCsr(number, operand);
-						else if ((ins >>> 15 & 31) != 0) writeCsr(number, (f & 3) == 2 ? value | operand : value & ~operand);
-						// An idle loop enables interrupts only briefly, so take a pending one at once.
-						if (interrupting()) limit = retired + 1;
-						break;
-					}
-					if (system && ins == 0x30200073) { // MRET
-						next = mepc;
-						int previous = mstatus >>> 11 & 3;
-						mstatus = (mstatus & ~0x1888) | ((mstatus & 0x80) >>> 4) | 0x80;
-						mode = previous;
-						if (interrupting()) limit = retired + 1;
-						rd = 0;
-						value = 0;
-						break;
-					}
-					if (system && ins == 0x10500073) { // WFI
-						waiting = true;
-						limit = retired + 1;
-						rd = 0;
-						value = 0;
-						break;
-					}
-					if (ins == 0x73) reason = Stop.ECALL;
-					if (ins == 0x100073) reason = Stop.BREAKPOINT;
-					break execute;
-				}
-				default -> { break execute; }
-			}
-			if ((next & 3) != 0) {
-				reason = Stop.MISALIGNED;
-				break execute;
-			}
-			if (rd != 0) r[rd] = value;
-			ip = next;
-			retired++;
-		}
-		cycle += retired;
-		if (retired < limit && reason != Stop.RUNNING) {
-			if (system) {
-				int cause = switch (reason) {
-					case FETCH_FAULT -> 1;
-					case ILLEGAL -> 2;
-					case BREAKPOINT -> 3;
-					case LOAD_FAULT -> 5;
-					case STORE_FAULT -> 7;
-					case ECALL -> mode == 3 ? 11 : 8;
-					default -> 0;
-				};
-				ip = trap(cause, ip, fault);
-			} else {
-				stop = reason;
-			}
-		}
-		pc = ip;
-		return retired;
-	}
 }
