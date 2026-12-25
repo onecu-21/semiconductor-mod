@@ -72,6 +72,18 @@ class Rv32NativeTest {
 	}
 
 	@Test
+	void hotLoopsAgreeAcrossPartialBatches() {
+		// addi x1,x1,7; op x2,x1,...; xor x1,x1,x2; j -12
+		// Each run crosses the native compilation threshold and ends at a different PC.
+		for (int op : new int[]{0x00108133, 0x40108133, 0x02108133, 0x00d09113, 0x4110d113,
+				0x0110d113, 0xfff0c113, 0x0550e113, 0x0ff0f113, 0x00000117, 0x00c0e113}) {
+			byte[] image = bytes(new int[]{0x00708093, op, 0x0020c0b3, 0xff5ff06f});
+			compare(new Rv32(image, 1 << 20), new Rv32(image, 1 << 20), 4, "hot " + op);
+			compare(Rv32.linux(image, "", 1 << 20), Rv32.linux(image, "", 1 << 20), 4, "hot Linux " + op);
+		}
+	}
+
+	@Test
 	void randomProgramsAgree() {
 		for (int seed = 0; seed < 500; seed++) {
 			var random = new Random(seed);

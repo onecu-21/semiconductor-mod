@@ -95,6 +95,7 @@ final class Rv32Native {
 			var flags = new ArrayList<>(words.subList(1, words.size()));
 			// The loop relies on wrapping arithmetic and reads RAM as bytes and words.
 			flags.addAll(List.of("-fwrapv", "-fno-strict-aliasing"));
+			if (Boolean.getBoolean("semiconductor.rv32.noJit")) flags.add("-DRV32_NO_JIT");
 			MethodHandle run = Aot.compile(source, words.getFirst(), flags, "rv32_run", TYPE);
 			if (run != null) candidates.add(new Candidate(name, new Rv32Native(run), new long[ROUNDS]));
 			else if (candidates.stream().noneMatch(c -> c.name.startsWith(words.getFirst()))) missing.add(words.getFirst());
