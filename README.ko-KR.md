@@ -144,6 +144,8 @@ Linux에서 같은 LLVM 설치본의 `llvm-config`, Clang, `libLLVM.so`를 준�
 
 기존 Verilog 칩을 그대로 사용합니다. PCB를 연결하면 백그라운드에서 검증된 회로를 C와 LLVM IR로 변환하고 LLVM ORC로 컴파일합니다. 준비 중이거나 컴파일과 검증에 실패하면 JVM에서 실행합니다. `-Dsemiconductor.aot=true`도 함께 주면 기존 GCC·Clang 후보와 비교해 회로별로 가장 빠른 코드를 선택합니다. RV32 CPU 가속은 별도 AOT 옵션을 사용합니다.
 
+컴파일한 기계어는 `~/.cache/semiconductor/objects`에 최대 256개까지 보관합니다. 게임을 다시 켜면 Clang을 건너뛰며, 여러 칩을 연결한 기판에도 적용됩니다. CPU, 컴파일러, 회로가 바뀌면 새로 컴파일합니다. 이 폴더는 언제든 지워도 됩니다.
+
 ### 제작할 때 LLVM IR 포함하기
 
 `chipc build --llvm`은 Verilog를 합성한 뒤 LLVM 비트코드 `simulate.bc`와 기존 `netlist.json`을 함께 저장합니다. JDK 25와 LLVM 19를 설치하고 이 버전의 `chipc` 옆에 `chipc-llvm.jar`를 놓거나 아래처럼 위치를 지정하세요.
@@ -155,7 +157,7 @@ chipc build examples/counter --llvm
 unzip -p examples/counter/counter.chip simulate.bc | llvm-dis -o -
 ```
 
-게임에서 위 JVM 옵션을 켜면 단독 칩의 검증된 비트코드를 LLVM ORC로 실행합니다. 같은 계정에서 제작했다면 `~/.cache/semiconductor/llvm`에 기록한 해시를 확인해 Clang 단계를 건너뜁니다. 다른 PC에서 만든 칩은 로컬 컴파일 결과와 비교하고, 다르면 로컬 결과를 사용합니다. 칩 사이에 배선이 있거나 여러 칩을 장착하면 연결된 회로 전체를 다시 컴파일합니다. 한 회로당 RAM 1개와 슬롯 8,192개까지 지원하며, RV32 펌웨어와 별도 ROM·DRAM 칩은 기존 빌드 명령을 사용합니다.
+게임에서 위 JVM 옵션을 켜면 이 PC의 CPU에 맞춰 컴파일한 기계어를 먼저 사용합니다. 범용 비트코드는 더 느릴 수 있어서 이 컴파일이 실패할 때만 단독 칩의 검증된 비트코드를 LLVM ORC로 실행합니다. 같은 계정에서 제작했다면 `~/.cache/semiconductor/llvm`에 기록한 해시를 확인해 Clang 단계를 건너뜁니다. 다른 PC에서 만든 칩은 로컬 컴파일 결과와 비교하고, 다르면 로컬 결과를 사용합니다. 칩 사이에 배선이 있거나 여러 칩을 장착하면 연결된 회로 전체를 다시 컴파일합니다. 한 회로당 RAM 1개와 슬롯 8,192개까지 지원하며, RV32 펌웨어와 별도 ROM·DRAM 칩은 기존 빌드 명령을 사용합니다.
 
 ## RV32IM CPU 칩
 

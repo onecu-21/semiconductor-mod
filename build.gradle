@@ -136,6 +136,7 @@ tasks.register('llvmJitTest', Test) {
 		includeTestsMatching 'com.semiconductor.AotTest'
 		includeTestsMatching 'com.semiconductor.ChipLlvmTest'
 		includeTestsMatching 'com.semiconductor.sim.BitcodeTest'
+		includeTestsMatching 'com.semiconductor.sim.ObjectCacheTest'
 	}
 	systemProperty 'semiconductor.jit', 'true'
 	jvmArgs '--enable-native-access=ALL-UNNAMED'

@@ -39,7 +39,7 @@ public final class ChipLlvm {
 		}
 	}
 
-	private static byte[] digest(byte[] bytes) {
+	static byte[] digest(byte[] bytes) {
 		try {
 			return MessageDigest.getInstance("SHA-256").digest(bytes);
 		} catch (NoSuchAlgorithmException impossible) {

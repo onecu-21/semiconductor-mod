@@ -154,6 +154,8 @@ On Linux, install matching versions of `llvm-config`, Clang and `libLLVM.so`. Ad
 
 Existing Verilog chips work unchanged. A background worker lowers the validated board netlist to C and LLVM IR, then compiles it with LLVM ORC. The JVM runs the circuit during compilation and handles unsupported circuits or failed verification. Enable `-Dsemiconductor.aot=true` as well to race the verified LLVM kernel against the existing GCC and Clang candidates. RV32 processor acceleration uses the separate AOT option.
 
+Compiled machine code is kept in `~/.cache/semiconductor/objects` (up to 256 circuits), so a later game session skips Clang. This covers every supported board, including boards with several chips. A different CPU, compiler or circuit gets a new entry. You can delete the directory at any time.
+
 ### Embed LLVM IR at build time
 
 With JDK 25 and LLVM 19, place `chipc-llvm.jar` next to this version of `chipc` or set its path explicitly. The optional flag packages LLVM bitcode as `simulate.bc` alongside `netlist.json`.
@@ -165,7 +167,7 @@ chipc build examples/counter --llvm
 unzip -p examples/counter/counter.chip simulate.bc | llvm-dis -o -
 ```
 
-With the JVM options above, a single unwired chip can use the verified module directly. A matching compiler receipt in `~/.cache/semiconductor/llvm` skips Clang. Other machines compare the module against locally generated bitcode and use the local result on mismatch. Boards with multiple chips or internal wires compile as a linked circuit. The helper supports one RAM and up to 8,192 slots. Use the normal build for RV32 firmware and standalone ROM or DRAM chips.
+With the JVM options above, a single unwired chip can use the verified module if compiling machine code for this CPU fails. The game prefers that machine code because portable bitcode can run slower. A matching compiler receipt in `~/.cache/semiconductor/llvm` skips Clang. Other machines compare the module against locally generated bitcode and use the local result on mismatch. Boards with multiple chips or internal wires compile as a linked circuit. The helper supports one RAM and up to 8,192 slots. Use the normal build for RV32 firmware and standalone ROM or DRAM chips.
 
 ## RV32IM processor chips
 

@@ -17,10 +17,12 @@ import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
 
-/** Clang emits bitcode on a pipe. LLVM ORC owns one isolated JIT per cached circuit. */
+/** Clang emits an object file on a pipe. LLVM ORC links it into one isolated JIT per cached circuit. */
 final class LlvmJit {
 	private static final System.Logger LOG = System.getLogger(LlvmJit.class.getName());
 	static final int MAX_BITCODE = 16 << 20;
+	private static final String[] FLAGS = {"-x", "c", "-std=c11", "-ffreestanding", "-O3", "-march=native",
+			"-fPIC", "-fno-asynchronous-unwind-tables", "-c", "-", "-o", "-"};
 	// Discovery starts pipe workers, which must be able to enter this class immediately.
 	private static final class Holder {
 		static final LlvmJit INSTANCE = discover();
@@ -28,7 +30,7 @@ final class LlvmJit {
 
 	private final Path clang;
 	private final SymbolLookup llvm;
-	private final MethodHandle create, dispose, mainDylib, add, lookup, consumeError;
+	private final MethodHandle create, dispose, mainDylib, add, addObject, lookup, consumeError;
 	private final MethodHandle newContext, context, freeContext, newBuffer, freeBuffer, parse, wrap;
 
 	private static LlvmJit discover() {
@@ -60,6 +62,7 @@ final class LlvmJit {
 		dispose = bind("LLVMOrcDisposeLLJIT", ADDRESS, ADDRESS);
 		mainDylib = bind("LLVMOrcLLJITGetMainJITDylib", ADDRESS, ADDRESS);
 		add = bind("LLVMOrcLLJITAddLLVMIRModule", ADDRESS, ADDRESS, ADDRESS, ADDRESS);
+		addObject = bind("LLVMOrcLLJITAddObjectFile", ADDRESS, ADDRESS, ADDRESS, ADDRESS);
 		lookup = bind("LLVMOrcLLJITLookup", ADDRESS, ADDRESS, ADDRESS, ADDRESS);
 		consumeError = bind("LLVMConsumeError", null, ADDRESS);
 		newContext = bind("LLVMOrcCreateNewThreadSafeContext", ADDRESS);
@@ -113,16 +116,46 @@ final class LlvmJit {
 		LlvmJit jit = Holder.INSTANCE;
 		if (jit == null) return null;
 		try {
-			byte[] ir = supplied != null ? ChipLlvm.verified(jit.clang, source, supplied)
-					: pipe(source.getBytes(StandardCharsets.UTF_8), MAX_BITCODE, jit.clang.toString(),
-							"-x", "c", "-std=c11", "-ffreestanding", "-O3", "-march=native", "-emit-llvm", "-c", "-", "-o", "-");
-			return jit.link(ir, signature);
+			return jit.nativeObject(source, signature);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
+			return null;
 		} catch (Throwable e) {
 			LOG.log(System.Logger.Level.WARNING, "LLVM circuit compilation failed", e);
 		}
+		if (supplied == null) return null;
+		// Portable bitcode lacks this CPU's instructions, so it is only the second choice.
+		try {
+			byte[] ir = ChipLlvm.verified(jit.clang, source, supplied);
+			return jit.link(ir, true, signature);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (Throwable e) {
+			LOG.log(System.Logger.Level.WARNING, "Packaged bitcode failed", e);
+		}
 		return null;
+	}
+
+	private MethodHandle nativeObject(String source, FunctionDescriptor signature) throws Throwable {
+		Path entry = null;
+		try {
+			entry = ObjectCache.entry(clang, FLAGS, source);
+			byte[] object = ObjectCache.load(entry);
+			if (object != null) {
+				var handle = link(object, false, signature);
+				LOG.log(System.Logger.Level.INFO, "Using cached machine code");
+				return handle;
+			}
+		} catch (IOException e) {
+			LOG.log(System.Logger.Level.WARNING, "Compiled circuit cache skipped: " + e.getMessage());
+		}
+		String[] command = new String[FLAGS.length + 1];
+		command[0] = clang.toString();
+		System.arraycopy(FLAGS, 0, command, 1, FLAGS.length);
+		byte[] object = pipe(source.getBytes(StandardCharsets.UTF_8), MAX_BITCODE, command);
+		var handle = link(object, false, signature);
+		if (entry != null) ObjectCache.store(entry, object);
+		return handle;
 	}
 
 	private void check(MemorySegment error) throws Throwable {
@@ -140,7 +173,24 @@ final class LlvmJit {
 		}
 	}
 
-	private MethodHandle link(byte[] ir, FunctionDescriptor signature) throws Throwable {
+	private void addBitcode(MemorySegment jit, MemorySegment dylib, MemorySegment buffer, MemorySegment out) throws Throwable {
+		var ctx = (MemorySegment) newContext.invokeExact();
+		try {
+			try {
+				var raw = (MemorySegment) context.invokeExact(ctx);
+				if ((int) parse.invokeExact(raw, buffer, out) != 0) throw new IOException("invalid LLVM bitcode");
+			} finally {
+				freeBuffer.invokeExact(buffer);
+			}
+			var module = (MemorySegment) wrap.invokeExact(out.get(ADDRESS, 0), ctx);
+			// ORC takes ownership of the module even on error.
+			check((MemorySegment) add.invokeExact(jit, dylib, module));
+		} finally {
+			freeContext.invokeExact(ctx);
+		}
+	}
+
+	private MethodHandle link(byte[] code, boolean bitcode, FunctionDescriptor signature) throws Throwable {
 		try (Arena local = Arena.ofConfined()) {
 			var out = local.allocate(ADDRESS);
 			var name = local.allocateFrom("simulate");
@@ -148,22 +198,11 @@ final class LlvmJit {
 			var jit = out.get(ADDRESS, 0);
 			boolean transferred = false;
 			try {
-				var ctx = (MemorySegment) newContext.invokeExact();
-				try {
-					var buffer = (MemorySegment) newBuffer.invokeExact(local.allocateFrom(JAVA_BYTE, ir), (long) ir.length, name);
-					try {
-						var raw = (MemorySegment) context.invokeExact(ctx);
-						if ((int) parse.invokeExact(raw, buffer, out) != 0) throw new IOException("invalid LLVM bitcode");
-					} finally {
-						freeBuffer.invokeExact(buffer);
-					}
-					var dylib = (MemorySegment) mainDylib.invokeExact(jit);
-					var module = (MemorySegment) wrap.invokeExact(out.get(ADDRESS, 0), ctx);
-					// ORC takes ownership of the module even on error.
-					check((MemorySegment) add.invokeExact(jit, dylib, module));
-				} finally {
-					freeContext.invokeExact(ctx);
-				}
+				var dylib = (MemorySegment) mainDylib.invokeExact(jit);
+				var buffer = (MemorySegment) newBuffer.invokeExact(local.allocateFrom(JAVA_BYTE, code), (long) code.length, name);
+				if (bitcode) addBitcode(jit, dylib, buffer, out);
+				// ORC takes ownership of the buffer even on error.
+				else check((MemorySegment) addObject.invokeExact(jit, dylib, buffer));
 				check((MemorySegment) lookup.invokeExact(jit, out, name));
 				// The downcall retains the symbol's scope until the last cache/board reference dies.
 				var symbol = out.get(ADDRESS, 0).reinterpret(1, Arena.ofAuto(), ignored -> release(jit));
