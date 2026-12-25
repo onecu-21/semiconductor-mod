@@ -23,9 +23,29 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		int cyclesPerTick, List<Cpu> processors) {
 
 	/** CPU pins exchange values with the linked logic at tick boundaries. */
-	public record Cpu(Rv32 core, int drive, int sense, List<Integer> displays) {
+	public record Cpu(Rv32 core, Terminal console, int drive, int sense, List<Integer> displays) {
+		private void sample(long keys, int gpio) {
+			if (console != null) {
+				core.type(console.type(keys));
+				return;
+			}
+			core.setWord(Rv32.MILLIS, core.word(Rv32.MILLIS) + 50);
+			core.setWord(Rv32.KEYS, (int) keys);
+			core.setWord(Rv32.KEYS + 4, (int) (keys >>> 32));
+			core.setWord(Rv32.GPIO_IN, gpio);
+		}
+
+		private void draw(int[] frame) {
+			if (console != null) console.draw(frame);
+			else core.copyPixels(Rv32.FRAMEBUFFER, frame);
+		}
+
+		private int stateSize() {
+			return core.stateSize() + (console == null ? 0 : Terminal.STATE_SIZE);
+		}
+
 		private void publish(Circuit circuit) {
-			circuit.setInput(drive, core.word(Rv32.GPIO_OUT) & 15);
+			circuit.setInput(drive, console != null ? 0 : core.word(Rv32.GPIO_OUT) & 15);
 			circuit.setInput(drive + 1, core.stop().ordinal());
 		}
 	}
@@ -35,19 +55,16 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		circuit.settle();
 		// All cores sample the same pre-tick state, independent of slot order.
 		for (Cpu cpu : processors) {
-			cpu.core.setWord(Rv32.MILLIS, cpu.core.word(Rv32.MILLIS) + 50);
-			long keys = circuit.output(cpu.sense + 1);
-			cpu.core.setWord(Rv32.KEYS, (int) keys);
-			cpu.core.setWord(Rv32.KEYS + 4, (int) (keys >>> 32));
-			cpu.core.setWord(Rv32.GPIO_IN, (int) circuit.output(cpu.sense));
+			cpu.sample(circuit.output(cpu.sense + 1), (int) circuit.output(cpu.sense));
 		}
 		// Clocked logic runs after the CPUs, so it keeps one share of the time budget.
 		int remaining = processors.size() + (circuit.clocked() ? 1 : 0);
 		for (Cpu cpu : processors) {
 			long now = System.nanoTime();
 			cpu.core.run(cyclesPerTick, now + (deadline - now) / remaining--);
+			if (cpu.console != null) cpu.console.write(cpu.core.drain());
 			cpu.publish(circuit);
-			for (int index : cpu.displays) cpu.core.copyPixels(Rv32.FRAMEBUFFER, frames[index]);
+			for (int index : cpu.displays) cpu.draw(frames[index]);
 		}
 	}
 
@@ -55,12 +72,16 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		long[] logic = circuit.saveState();
 		if (processors.isEmpty()) return logic;
 		int n = logic.length;
-		for (Cpu cpu : processors) n += cpu.core.stateSize();
+		for (Cpu cpu : processors) n += cpu.stateSize();
 		long[] state = Arrays.copyOf(logic, n);
 		int pos = logic.length;
 		for (Cpu cpu : processors) {
 			cpu.core.save(state, pos);
 			pos += cpu.core.stateSize();
+			if (cpu.console != null) {
+				cpu.console.save(state, pos);
+				pos += Terminal.STATE_SIZE;
+			}
 		}
 		return state;
 	}
@@ -75,14 +96,18 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		for (Cpu cpu : processors) {
 			int size = cpu.core.savedSize(state, end);
 			if (size < 0) return;
-			end += size;
+			end += size + (cpu.console == null ? 0 : Terminal.STATE_SIZE);
 		}
 		if (state.length != end) return;
 		circuit.loadState(Arrays.copyOf(state, pos));
 		for (Cpu cpu : processors) {
 			cpu.core.restore(state, pos);
-			cpu.publish(circuit);
 			pos += cpu.core.stateSize();
+			if (cpu.console != null) {
+				cpu.console.restore(state, pos);
+				pos += Terminal.STATE_SIZE;
+			}
+			cpu.publish(circuit);
 		}
 		circuit.settle();
 	}
@@ -244,9 +269,10 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 				}
 			}
 			int base = processors.size() * 2;
-			Rv32 core = new Rv32(firmware.program(), firmware.ramBytes());
+			Rv32 core = firmware.linux() ? Rv32.linux(firmware.program(), firmware.commandLine(), firmware.ramBytes())
+					: new Rv32(firmware.program(), firmware.ramBytes());
 			if (firmware.data() != null) core.load(firmware.dataAddress(), firmware.data());
-			processors.add(new Cpu(core, inputs.size() + base, outputs.size() + base, displays));
+			processors.add(new Cpu(core, firmware.linux() ? new Terminal() : null, inputs.size() + base, outputs.size() + base, displays));
 		}
 		Netlist linked = new Netlist(ports, cells, init);
 		int[] clocks = {clock};

@@ -98,7 +98,8 @@ public class ServerTests {
 				.thenSucceed();
 	}
 
-	@GameTest
+	/** Runs a board twice, so it gets more than the default 20 ticks. */
+	@GameTest(maxTicks = 100)
 	public void rv32FirmwareDrivesDisplayAndRedstone(GameTestHelper helper) {
 		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		WorkbenchBlockEntity bench = bench(helper, player, "rv32");

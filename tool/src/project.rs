@@ -31,6 +31,7 @@ struct Config {
     pins: BTreeMap<String, toml::Value>,
     rom: Option<Image>,
     rv32im: Option<Processor>,
+    linux: Option<Linux>,
     /// Run at exactly this many cycles per tick, if the chip is that fast.
     cycles: Option<u32>,
 }
@@ -44,6 +45,16 @@ struct Processor {
     ram: Option<u32>,
     data: Option<String>,
     data_address: Option<u32>,
+}
+
+/// A processor that boots a NOMMU RV32 Linux kernel, with a terminal for a console.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Linux {
+    kernel: String,
+    /// RAM size in MiB.
+    ram: Option<u32>,
+    cmdline: Option<String>,
 }
 
 /// A raw byte image for a ROM.
@@ -188,9 +199,19 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
         bail!("unknown package {}; choose one of {}", config.package, names.join(", "));
     };
 
+    ensure!(config.rv32im.is_none() || config.linux.is_none(), "choose either [rv32im] or [linux]");
+    if let Some(linux) = &config.linux {
+        let kernel = std::fs::read(dir.join(&linux.kernel)).with_context(|| format!("cannot read {}", linux.kernel))?;
+        // The RISC-V boot image header has this magic at offset 56.
+        ensure!(kernel.get(56..60) == Some(b"RSC\x05".as_slice()), "{} is not an uncompressed RISC-V kernel Image", linux.kernel);
+        let ram = linux.ram.unwrap_or(64);
+        ensure!(ram <= 256 && kernel.len() as u64 <= u64::from(ram) << 19, "Linux needs RAM of twice the kernel, up to 256 MiB");
+        let cmdline = linux.cmdline.as_deref().unwrap_or("console=ttyS0");
+        ensure!(cmdline.len() <= 512 && cmdline.bytes().all(|b| (b' '..=b'~').contains(&b)), "bad cmdline");
+        let extra = serde_json::json!({"ram": ram, "cmdline": cmdline});
+        return build_processor(dir, output, &config, "linux", extra, toml_text, limit, vec![("program.bin", kernel)]);
+    }
     if let Some(cpu) = &config.rv32im {
-        ensure!(config.clock.is_none() && config.sources.is_none() && config.rom.is_none() && config.top.is_none(),
-            "an RV32IM chip has no Verilog, external clock or separate ROM");
         let program = std::fs::read(dir.join(&cpu.file)).with_context(|| format!("cannot read {}", cpu.file))?;
         ensure!((4..=0xbffe0).contains(&program.len()), "RV32IM needs a flat image of 4 to 786400 bytes");
         let ram = cpu.ram.unwrap_or(1);
@@ -205,41 +226,13 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
             }
             _ => bail!("data and data_address go together"),
         };
-        let mut ports = serde_json::Map::new();
-        for (name, direction, width) in [
-            ("gpio_in", "input", 4), ("gpio_out", "output", 4), ("keys", "input", 64),
-            ("screen", "output", 41), ("status", "output", 4),
-        ] {
-            ports.insert(name.into(), serde_json::json!({"direction": direction, "bits": vec![0; width]}));
-        }
-        let manifest = Manifest {
-            format: 2,
-            name: &config.name,
-            top: "rv32im",
-            process: &config.process,
-            package: &config.package,
-            clock: None,
-            pins: map_pins(&config, &ports, limit)?,
-            cycles: config.cycles,
-        };
-        let mut manifest = serde_json::to_value(&manifest)?;
-        manifest["ram"] = ram.into();
+        let mut extra = serde_json::json!({"ram": ram});
         if let Some(address) = cpu.data_address {
-            manifest["data_address"] = address.into();
+            extra["data_address"] = address.into();
         }
-        let path = output.unwrap_or_else(|| dir.join(format!("{}.chip", config.name)));
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
-        let entries = [
-            ("manifest.json", serde_json::to_vec(&manifest)?),
-            ("chip.toml", toml_text.into_bytes()),
-            ("program.bin", program),
-        ];
-        for (name, bytes) in entries.into_iter().chain(data.map(|d| ("data.bin", d))) {
-            zip.start_file(name, zip::write::SimpleFileOptions::default())?;
-            zip.write_all(&bytes)?;
-        }
-        zip.finish()?;
-        return Ok(path);
+        let mut images = vec![("program.bin", program)];
+        images.extend(data.map(|d| ("data.bin", d)));
+        return build_processor(dir, output, &config, "rv32im", extra, toml_text, limit, images);
     }
     if let Some(rom) = &config.rom {
         return build_rom(dir, output, &config, rom, &toml_text, limit);
@@ -292,6 +285,45 @@ pub fn build(dir: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
     add("chip.toml", toml_text.as_bytes())?;
     for file in &files {
         add(file, &std::fs::read(dir.join(file))?)?;
+    }
+    zip.finish()?;
+    Ok(path)
+}
+
+/// Packages firmware for a processor the mod provides; `extra` goes into the manifest.
+#[allow(clippy::too_many_arguments)]
+fn build_processor(
+    dir: &Path, output: Option<PathBuf>, config: &Config, top: &str, extra: Value, toml_text: String, limit: u32,
+    images: Vec<(&str, Vec<u8>)>,
+) -> Result<PathBuf> {
+    ensure!(config.clock.is_none() && config.sources.is_none() && config.rom.is_none() && config.top.is_none(),
+        "a processor chip has no Verilog, external clock or separate ROM");
+    let mut ports = serde_json::Map::new();
+    for (name, direction, width) in [
+        ("gpio_in", "input", 4), ("gpio_out", "output", 4), ("keys", "input", 64),
+        ("screen", "output", 41), ("status", "output", 4),
+    ] {
+        ports.insert(name.into(), serde_json::json!({"direction": direction, "bits": vec![0; width]}));
+    }
+    let mut manifest = serde_json::to_value(Manifest {
+        format: 2,
+        name: &config.name,
+        top,
+        process: &config.process,
+        package: &config.package,
+        clock: None,
+        pins: map_pins(config, &ports, limit)?,
+        cycles: config.cycles,
+    })?;
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        manifest[key] = value.clone();
+    }
+    let path = output.unwrap_or_else(|| dir.join(format!("{}.chip", config.name)));
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
+    let texts = [("manifest.json", serde_json::to_vec(&manifest)?), ("chip.toml", toml_text.into_bytes())];
+    for (name, bytes) in texts.into_iter().chain(images) {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(&bytes)?;
     }
     zip.finish()?;
     Ok(path)

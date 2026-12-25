@@ -17,9 +17,17 @@ public final class Keys {
 	public static final int COMMA = 46;
 	public static final int PERIOD = 47;
 	public static final int MINUS = 48;
-	public static final int COUNT = 49;
+	public static final int SLASH = 49;
+	public static final int SEMICOLON = 50;
+	public static final int EQUALS = 51;
+	public static final int APOSTROPHE = 52;
+	public static final int LEFT_BRACKET = 53;
+	public static final int RIGHT_BRACKET = 54;
+	public static final int BACKSLASH = 55;
+	public static final int GRAVE = 56;
+	public static final int COUNT = 57;
 
-	private static final int[] CODES = {32, 13, 8, 0x80, 0x81, 0x82, 0x83, 0, 0, 9, ',', '.', '-'};
+	private static final int[] CODES = {32, 13, 8, 0x80, 0x81, 0x82, 0x83, 0, 0, 9, ',', '.', '-', '/', ';', '=', '\'', '[', ']', '\\', '`'};
 
 	private Keys() {
 	}

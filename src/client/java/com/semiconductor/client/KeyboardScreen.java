@@ -43,6 +43,14 @@ public class KeyboardScreen extends Screen {
 		BITS.put(InputConstants.KEY_COMMA, Keys.COMMA);
 		BITS.put(InputConstants.KEY_PERIOD, Keys.PERIOD);
 		BITS.put(InputConstants.KEY_MINUS, Keys.MINUS);
+		BITS.put(InputConstants.KEY_SLASH, Keys.SLASH);
+		BITS.put(InputConstants.KEY_SEMICOLON, Keys.SEMICOLON);
+		BITS.put(InputConstants.KEY_EQUALS, Keys.EQUALS);
+		BITS.put(InputConstants.KEY_APOSTROPHE, Keys.APOSTROPHE);
+		BITS.put(InputConstants.KEY_LBRACKET, Keys.LEFT_BRACKET);
+		BITS.put(InputConstants.KEY_RBRACKET, Keys.RIGHT_BRACKET);
+		BITS.put(InputConstants.KEY_BACKSLASH, Keys.BACKSLASH);
+		BITS.put(InputConstants.KEY_GRAVE, Keys.GRAVE);
 	}
 
 	private final BlockPos pos;

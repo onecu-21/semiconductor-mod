@@ -1,0 +1,15 @@
+name = "Linux"
+process = "3nm"
+package = "QFP144"
+
+[linux]
+kernel = "Image"
+ram = 64                      # MiB, up to 256
+cmdline = "console=ttyS0"
+
+[pins]
+gpio_in = "1..4"
+gpio_out = "5..8"
+keys = "9..72"
+screen = "73..113"
+status = "114..117"
