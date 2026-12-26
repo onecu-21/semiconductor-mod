@@ -247,6 +247,75 @@ public class ServerTests {
 				.thenSucceed();
 	}
 
+	/** A powered board with a network chip. */
+	private static BoardDesign online(ServerPlayer player, WorkbenchBlockEntity bench) {
+		for (int slot = 1; slot <= 2; slot++) {
+			Network.issue(player, chip(slot == 1 ? "dram" : "nic"));
+			bench.act(player, BoardAction.PLACE, find(player, Content.CHIP_ITEM), slot, 0, 0);
+			player.getInventory().clearContent();
+			bench.act(player, BoardAction.WIRE, pin(bench, "dram"), slot << 8, 0, 0);
+		}
+		return bench.design();
+	}
+
+	@GameTest(maxTicks = 200)
+	public void onlyLanCableJoinsComputers(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		var level = helper.getLevel();
+		var internet = com.semiconductor.internet.Internet.of(level.getServer());
+		WorkbenchBlockEntity first = bench(helper, player, "sv32");
+		BoardDesign design = online(player, first);
+		helper.setBlock(BENCH, Blocks.AIR);
+		helper.killAllEntities();
+		// A bench, a cable, a router, a cable and a case, in a row.
+		BlockPos cable = BENCH.east(), router = BENCH.east(2), second = BENCH.east(3), end = BENCH.east(4);
+		WorkbenchBlockEntity bench = bench(helper, player, "sv32");
+		online(player, bench);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(bench.powered(), "the first computer did not start");
+		helper.setBlock(end, Content.CASE.defaultBlockState().setValue(CaseBlock.FACING, Direction.WEST));
+		CaseBlockEntity box = helper.getBlockEntity(end, CaseBlockEntity.class);
+		box.install(player, com.semiconductor.world.BoardItem.of(design));
+		box.pressPower(player);
+		helper.assertTrue(box.powered(), "the case did not start");
+		helper.setBlock(router, Content.ROUTER);
+		java.util.function.ToIntFunction<BlockPos> count = pos -> internet.count(com.semiconductor.world.Lan.at(level, helper.absolutePos(pos)).keySet());
+		helper.startSequence()
+				.thenIdle(12)
+				.thenExecute(() -> {
+					helper.assertTrue(count.applyAsInt(router) == 0, "connected without a cable");
+					helper.setBlock(cable, Content.LAN_CABLE);
+					helper.setBlock(second, Content.LAN_CABLE);
+				})
+				.thenIdle(12)
+				.thenExecute(() -> {
+					helper.assertTrue(count.applyAsInt(router) == 1, "the bench is not connected, or the front of the case is: " + count.applyAsInt(router));
+					helper.assertTrue(com.semiconductor.world.Lan.at(level, helper.absolutePos(BENCH)).containsValue(true), "no router");
+					helper.assertBlockProperty(second, net.minecraft.world.level.block.PipeBlock.EAST, false);
+					helper.setBlock(end, helper.getBlockState(end).setValue(CaseBlock.FACING, Direction.EAST));
+				})
+				.thenIdle(12)
+				.thenExecute(() -> {
+					helper.assertBlockProperty(second, net.minecraft.world.level.block.PipeBlock.EAST, true);
+					helper.assertTrue(count.applyAsInt(router) == 2, "the case is not connected: " + count.applyAsInt(router));
+					helper.assertTrue(count.applyAsInt(BENCH) == 2, "the router does not join its cables");
+					// A virtual wire does not take a LAN cable.
+					Direction back = Direction.WEST;
+					click(helper, player, end, back, CaseBlock.port(back.getOpposite(), Direction.UP.get3DDataValue()));
+					click(helper, player, cable, Direction.UP, new net.minecraft.world.phys.Vec3(0, 0.5, 0));
+					helper.assertTrue(box.wires().isEmpty(), "a virtual wire holds a LAN cable");
+					helper.setBlock(cable, Blocks.AIR);
+				})
+				.thenIdle(12)
+				.thenExecute(() -> helper.assertTrue(count.applyAsInt(router) == 1, "still connected after the cable was cut"))
+				// The blocks stay after the test, and these two would go on taking time from the others.
+				.thenExecute(() -> {
+					helper.setBlock(BENCH, Blocks.AIR);
+					helper.setBlock(end, Blocks.AIR);
+				})
+				.thenSucceed();
+	}
+
 	@GameTest(maxTicks = 200)
 	public void ssdBelongsToOneRunningBoard(GameTestHelper helper) {
 		ServerPlayer player = helper.makeMockServerPlayerInLevel();
@@ -305,8 +374,8 @@ public class ServerTests {
 				.thenSucceed();
 	}
 
-	/** Runs a board twice, so it gets more than the default 20 ticks. */
-	@GameTest(maxTicks = 100)
+	/** Chips run in real time beside the ticks, which are short here, so waiting for one may take many. */
+	@GameTest(maxTicks = 1000)
 	public void rv32FirmwareDrivesDisplayAndRedstone(GameTestHelper helper) {
 		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		WorkbenchBlockEntity bench = bench(helper, player, "rv32");
@@ -460,7 +529,8 @@ public class ServerTests {
 				.thenSucceed();
 	}
 
-	@GameTest
+	/** Many ticks, as above. */
+	@GameTest(maxTicks = 1000)
 	public void chipReadsTheKeyboard(GameTestHelper helper) {
 		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		WorkbenchBlockEntity bench = bench(helper, player, "keys");

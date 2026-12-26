@@ -39,6 +39,11 @@ public final class Content {
 	public static final Block CABLE = block("cable", CableBlock::new);
 	public static final Item CABLE_ITEM = blockItem("cable", CABLE);
 
+	public static final Block LAN_CABLE = block("lan_cable", LanCableBlock::new);
+	public static final Item LAN_CABLE_ITEM = blockItem("lan_cable", LAN_CABLE);
+	public static final Block ROUTER = block("router", RouterBlock::new);
+	public static final Item ROUTER_ITEM = blockItem("router", ROUTER);
+
 	public static final Block KEYBOARD = block("keyboard", KeyboardBlock::new);
 	public static final Item KEYBOARD_ITEM = blockItem("keyboard", KEYBOARD);
 	public static final BlockEntityType<KeyboardBlockEntity> KEYBOARD_ENTITY = Registry.register(
@@ -106,6 +111,8 @@ public final class Content {
 			output.accept(CABLE_ITEM);
 			output.accept(KEYBOARD_ITEM);
 			output.accept(CONSOLE_ITEM);
+			output.accept(LAN_CABLE_ITEM);
+			output.accept(ROUTER_ITEM);
 		});
 	}
 }

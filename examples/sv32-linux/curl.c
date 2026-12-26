@@ -1,12 +1,12 @@
 // The most used part of curl, for http://, and for ehttp:// and ehttps:// through the router.
-#include "sys.h"
+#include "http.h"
 
 enum { CREATE = 0x241 }; // O_WRONLY | O_CREAT | O_TRUNC
-static const u8 router[4] = {10, 0, 0, 1};
+
 
 static int show_head, only_head, quiet, show_errors, follow, fail, verbose;
 static const char *method, *output, *agent = "curl/8 (semiconductor)";
-static char headers[4096], request[16384], buffer[16384], line[8192], location[2048], url[2048];
+static char headers[4096], request[16384], location[2048], url[2048];
 static char data[65536];
 static long headers_size, data_size, request_size;
 static int has_data;
@@ -16,101 +16,12 @@ static void error(int code, const char *message, const char *detail) {
     if (!quiet || show_errors) { text(2, "curl: "); text(2, message); text(2, detail); text(2, "\n"); }
     quit(code);
 }
-static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-// Whether s begins with prefix, in any case.
-static int starts(const char *s, const char *prefix) {
-    for (; *prefix; s++, prefix++) if (lower(*s) != lower(*prefix)) return 0;
-    return 1;
-}
+static void take(char *to, const char *from, const char *end, long room) { if (!copy(to, from, end, room)) error(3, "URL too long", ""); }
 static void add(char *to, long *size, long room, const char *s, long n) {
     if (*size + n > room) error(2, "too much to send", "");
     for (long i = 0; i < n; i++) to[(*size)++] = s[i];
 }
 static void put(const char *s) { add(request, &request_size, sizeof request, s, len(s)); }
-static const char *decimal(u32 n) {
-    static char out[12];
-    char *p = out + 11;
-    do *--p = '0' + n % 10; while (n /= 10);
-    return p;
-}
-
-static void copy(char *to, const char *from, const char *end, long room) {
-    if (end - from >= room) error(3, "URL too long", "");
-    while (from < end) *to++ = *from++;
-    *to = 0;
-}
-
-static int octets(const char *s, u8 *out) {
-    for (int i = 0; i < 4; i++) {
-        u32 n = 0;
-        if (*s < '0' || *s > '9') return 0;
-        while (*s >= '0' && *s <= '9' && n < 256) n = n * 10 + (*s++ - '0');
-        if (n > 255 || (i < 3 && *s++ != '.')) return 0;
-        out[i] = n;
-    }
-    return !*s;
-}
-
-// Everything but plain IPv4 is a name to the router.
-static void lookup(const char *host, u8 *ip) {
-    if (octets(host, ip)) return;
-    if (same(host, "localhost")) { ip[0] = 127; ip[1] = ip[2] = 0; ip[3] = 1; return; }
-    static u8 query[300] = {0x35, 5, 1, 0, 0, 1}, answer[512];
-    long at = 12, mark = at++;
-    int colon = 0, dot = 0;
-    for (const char *s = host; ; s++) {
-        if (at > 280) error(6, "Could not resolve host: ", host);
-        if (*s == ':') colon = 1;
-        if (*s == '.' && colon) dot = 1;
-        if (!*s || *s == '.') {
-            long n = at - mark - 1;
-            if (n < 1 || n > 63) error(6, "Could not resolve host: ", host);
-            query[mark] = n;
-            mark = at++;
-            if (!*s) break;
-        } else query[at++] = *s == ':' ? '-' : *s;
-    }
-    if (colon) { query[mark] = 2; query[at++] = 'v'; query[at++] = dot ? '7' : '6'; at++; }
-    query[at - 1] = 0;
-    query[at++] = 0; query[at++] = 1; query[at++] = 0; query[at++] = 1;
-    static u8 address[16] = {2, 0, 0, 53, 10, 0, 0, 1};
-    int s = call(SOCKET, 2, 2, 0, 0, 0);
-    static i64 limit[2] = {5, 0};
-    call(SETSOCKOPT, s, 1, 66, (long)limit, 16);
-    call(CONNECT, s, (long)address, 16, 0, 0);
-    for (int tries = 0; tries < 3; tries++) {
-        call(WRITE, s, (long)query, at, 0, 0);
-        long n = call(READ, s, (long)answer, sizeof answer, 0, 0);
-        if (n < 12) continue;
-        call(CLOSE, s, 0, 0, 0, 0);
-        if (n < at + 16 || answer[7] == 0) break;
-        for (int i = 0; i < 4; i++) ip[i] = answer[at + 12 + i];
-        return;
-    }
-    error(6, "Could not resolve host: ", host);
-}
-
-static int from;
-static long have, next;
-static int byte(void) {
-    if (next == have) {
-        have = call(READ, from, (long)buffer, sizeof buffer, 0, 0);
-        next = 0;
-        if (have <= 0) { have = 0; return -1; }
-    }
-    return (u8)buffer[next++];
-}
-// A line of the answer without its end. -1 if there is none.
-static long read_line(void) {
-    long n = 0;
-    for (int c; (c = byte()) != '\n';) {
-        if (c < 0) return -1;
-        if (n < (long)sizeof line - 1) line[n++] = c;
-    }
-    if (n && line[n - 1] == '\r') n--;
-    line[n] = 0;
-    return n;
-}
 // Writes that many bytes of the answer, or all of it. Returns how many were missing.
 static long pass(int to, long size) {
     while (size) {
@@ -141,11 +52,11 @@ static int fetch(int hop) {
     const char *path = s, *end = s;
     while (*end && *end != '#') end++;
     static char host[256], full[300];
-    copy(full, authority, path, sizeof full);
+    take(full, authority, path, sizeof full);
     const char *h = authority, *stop;
     if (*h == '[') { for (stop = ++h; stop < path && *stop != ']'; stop++) {} }
     else for (stop = h; stop < path && *stop != ':'; stop++) {}
-    copy(host, h, stop, sizeof host);
+    take(host, h, stop, sizeof host);
     if (*stop == ']') stop++;
     if (stop < path && *stop == ':') {
         for (port = 0, stop++; stop < path && *stop >= '0' && *stop <= '9' && port < 65536; stop++) port = port * 10 + (*stop - '0');
@@ -155,7 +66,7 @@ static int fetch(int hop) {
 
     static u8 address[16] = {2, 0};
     if (outside) { port = outside; for (int i = 0; i < 4; i++) address[4 + i] = router[i]; }
-    else lookup(host, address + 4);
+    else if (!lookup(host, address + 4)) error(6, "Could not resolve host: ", host);
     address[2] = port >> 8; address[3] = port;
     from = call(SOCKET, 2, 1, 0, 0, 0);
     have = next = 0;
@@ -201,7 +112,7 @@ static int fetch(int hop) {
             if (*v) for (v++; *v == ' '; v++) {}
             if (starts(line, "content-length:")) { for (size = 0; *v >= '0' && *v <= '9'; v++) size = size * 10 + (*v - '0'); }
             else if (starts(line, "transfer-encoding:")) chunked = starts(v, "chunked");
-            else if (starts(line, "location:")) copy(location, v, v + len(v), sizeof location);
+            else if (starts(line, "location:")) take(location, v, v + len(v), sizeof location);
             if (read_line() < 0) error(56, "The answer ended early", "");
         }
     } while (status >= 100 && status < 200);
@@ -212,12 +123,12 @@ static int fetch(int hop) {
         if (status < 304 && !method) has_data = 0;
         call(CLOSE, from, 0, 0, 0, 0);
         static char base[2048];
-        if (location[0] == '/' && location[1] != '/') copy(base, url, path, sizeof base);
+        if (location[0] == '/' && location[1] != '/') take(base, url, path, sizeof base);
         else if (starts(location, "http://") || starts(location, "https://")) base[0] = 0;
         else {
             const char *last = path;
             for (const char *p = path; p < end && *p != '?'; p++) if (*p == '/') last = p + 1;
-            copy(base, url, last, sizeof base);
+            take(base, url, last, sizeof base);
         }
         long a = len(base), b = len(location);
         if (a + b + 2 > (long)sizeof url) error(3, "URL too long", "");
@@ -307,13 +218,13 @@ void start(long *stack) {
         text(2, "usage: curl [-sSLiIfvO] [-o file] [-d data] [-H header] [-X method] [-A agent] url\n");
         quit(2);
     }
-    copy(url, target, target + len(target), sizeof url);
+    take(url, target, target + len(target), sizeof url);
     if (remote) {
         const char *last = 0, *p = target;
         for (const char *q = p; *q; q++) if (q[0] == '/' && q[1] == '/') { p = q + 2; break; }
         for (; *p && *p != '?' && *p != '#'; p++) if (*p == '/') last = p + 1;
         static char name[256];
-        if (last) copy(name, last, p, sizeof name);
+        if (last) take(name, last, p, sizeof name);
         if (!name[0]) error(23, "The URL has no file name; use -o", "");
         output = name;
     }

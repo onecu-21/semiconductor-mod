@@ -49,7 +49,7 @@ final class Web {
 			respond(400, "Bad request");
 		} else if (connection.port == 80) {
 			var page = new StringBuilder("<h1>Router</h1>\n<p>Real internet: " + (gateway.outside() ? "on" : "off") + "</p>\n<ul>\n");
-			for (int number : gateway.online()) page.append("<li><a href=\"http://pc%d/\">pc%<d</a></li>\n".formatted(number));
+			for (int number : gateway.online(connection.host)) page.append("<li><a href=\"http://pc%d/\">pc%<d</a></li>\n".formatted(number));
 			respond(200, page.append("</ul>").toString());
 		} else if (!gateway.outside()) {
 			respond(403, "This server does not allow the real internet.");

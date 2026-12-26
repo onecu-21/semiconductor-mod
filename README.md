@@ -113,8 +113,12 @@ a copper ingot, with a stone button below the copper.
 ## Internet
 
 Add a [network chip](examples/nic/README.md) to an [Sv32 Linux](examples/sv32-linux/README.md) computer and
-connect its `bus` pin to the `dram` wire. Every computer in the world with one can reach the others, with no
-cable between them.
+connect its `bus` pin to the `dram` wire. Then join the computers with **LAN cable**: it plugs into a
+workbench, or into any side of a case but the front. The network of the world is called MarkNet, and it only
+goes where the cable goes. Virtual wires and the redstone cable cannot carry it.
+
+A **router** joins the cables plugged into it and adds names such as `pc3` and the real internet. Without one,
+computers on the same cable still reach each other by address. Right-click it to see how many are on.
 
 | | Address | Reaches |
 | --- | --- | --- |
@@ -132,7 +136,11 @@ web ehttp://example.com/      # a real page, as text
 ping 1.1.1.1.1
 ```
 
-Each computer serves the files in `/www`.
+Each computer runs `nginx`, a small server of our own with nginx's configuration format. It serves the files in
+`/www` and is set up in `/etc/nginx/nginx.conf`.
+
+MarkNet has no encryption yet, only `http://`. Put a computer *between* two runs of cable and start `mitm` on
+it to see what goes through, and to change it. `ehttp://` and `ehttps://` are hidden from it.
 
 The real internet is reached from the machine that runs the game. It is on in singleplayer and off on a
 dedicated server, where `-Dsemiconductor.internet=true` turns it on for every player, using the server's
@@ -174,6 +182,8 @@ is the redstone signal it receives (0–15); no chip is needed.
 | Display | iron iron iron / glass, redstone block, glass / iron iron iron |
 | RGB Lamp | red dye (middle) / green dye, redstone lamp, blue dye |
 | Cable (6) | three copper ingots in a row |
+| LAN cable (16) | three copper ingots in a row, blue dye below the middle one |
+| Router | copper, nothing, copper / iron, redstone, iron / three iron |
 
 ## Keyboard
 

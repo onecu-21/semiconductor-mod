@@ -103,12 +103,106 @@ class InternetTest {
 		return null;
 	}
 
+	private static String word(int value) {
+		return (value >>> 24) + "." + (value >> 16 & 255) + "." + (value >> 8 & 255) + "." + (value & 255);
+	}
+
+	/** Addresses, ports and data of the next packet. The checksums have to be right. */
+	private static String packet(Nic nic) {
+		byte[] frame = nic.receive();
+		if (frame == null) return null;
+		var in = java.nio.ByteBuffer.wrap(frame);
+		int sum = 0;
+		for (int i = 14; i < 34; i += 2) sum += in.getShort(i) & 0xffff;
+		assertEquals(0xffff, (sum & 0xffff) + (sum >>> 16));
+		sum = frame[23] + frame.length - 34;
+		for (int i = 26; i < frame.length; i += 2) sum += i + 1 < frame.length ? in.getShort(i) & 0xffff : (frame[i] & 255) << 8;
+		assertEquals(0xffff, (sum & 0xffff) + (sum >>> 16));
+		assertArrayEquals(new byte[] {2, 5}, new byte[] {frame[0], frame[1]});
+		assertEquals(in.getInt(26), in.getInt(8));
+		return word(in.getInt(26)) + ":" + (in.getShort(34) & 0xffff) + " " + word(in.getInt(30)) + ":" + (in.getShort(36) & 0xffff)
+				+ " " + new String(frame, 54, frame.length - 54, StandardCharsets.ISO_8859_1);
+	}
+
+	private static byte[] tcp(int from, int to, int fromPort, int toPort, int flags, String data) {
+		byte[] body = segment(toPort, 1, 1, flags, 9000, data);
+		java.nio.ByteBuffer.wrap(body).putShort(0, (short) fromPort);
+		byte[] frame = frame(from, 0x0a000000 | to, 6, body);
+		var out = java.nio.ByteBuffer.wrap(frame);
+		out.putInt(2, 0x0a000000 | to);
+		int sum = 0;
+		for (int i = 14; i < 34; i += 2) sum += out.getShort(i) & 0xffff;
+		out.putShort(24, (short) ~((sum & 0xffff) + (sum >>> 16)));
+		sum = 6 + body.length;
+		for (int i = 26; i < frame.length; i += 2) sum += i + 1 < frame.length ? out.getShort(i) & 0xffff : (frame[i] & 255) << 8;
+		sum = (sum & 0xffff) + (sum >>> 16);
+		out.putShort(50, (short) ~((sum & 0xffff) + (sum >>> 16)));
+		return frame;
+	}
+
+	private static byte[] toChip(int from, byte... data) {
+		byte[] body = java.nio.ByteBuffer.allocate(8 + data.length).putShort((short) 4000).putShort((short) 1).putShort((short) (8 + data.length)).putShort((short) 0).put(data).array();
+		byte[] frame = frame(from, 0x0afffffe, 17, body);
+		java.nio.ByteBuffer.wrap(frame).putInt(2, 0x0afffffe);
+		return frame;
+	}
+
+	@Test
+	void onlyCablesConnect() throws Exception {
+		try (var internet = new Internet(null, null)) {
+			Nic a = internet.connect(A), b = internet.connect(B), m = internet.connect(new java.util.UUID(1, 1).toString());
+			byte[] hello = tcp(2, 3, 1000, 80, 2, "hello");
+			a.send(hello.clone());
+			assertNull(b.receive(), "no cables");
+			internet.plug(a, java.util.Map.of("x", false));
+			internet.plug(b, java.util.Map.of("y", true));
+			a.send(hello.clone());
+			assertNull(b.receive(), "different cables");
+			// The router is on the other cable as well.
+			a.send(frame(2, 0x0a000001, 6, segment(80, 100, 0, 2, 0, "")));
+			assertNull(next(a, 50));
+			internet.plug(b, java.util.Map.of("x", false, "y", true));
+			a.send(hello.clone());
+			assertEquals("10.0.0.2:1000 10.0.0.3:80 hello", packet(b));
+			a.send(frame(2, 0x0a000001, 6, segment(80, 100, 0, 2, 0, "")));
+			assertNull(next(a, 50));
+			// A computer between two cables keeps them apart until it passes things on.
+			internet.plug(b, java.util.Map.of("y", true));
+			internet.plug(m, java.util.Map.of("x", false, "y", true));
+			assertEquals(2, internet.count(java.util.Set.of("x")));
+			a.send(hello.clone());
+			assertNull(b.receive());
+			m.send(toChip(4, (byte) 'T', (byte) 0, (byte) 80, (byte) 31, (byte) 152));
+			assertEquals(2, m.receive()[42]);
+			a.send(hello.clone());
+			assertNull(b.receive());
+			assertEquals("10.0.0.2:1000 10.0.0.4:8088 hello", packet(m));
+			m.send(toChip(4, (byte) 'Q', (byte) 10, (byte) 0, (byte) 0, (byte) 2, (byte) (1000 >> 8), (byte) 1000));
+			assertArrayEquals(new byte[] {10, 0, 0, 3, 0, 80}, java.util.Arrays.copyOfRange(m.receive(), 42, 48));
+			m.send(tcp(4, 2, 8088, 1000, 18, "forged!"));
+			assertEquals("10.0.0.3:80 10.0.0.2:1000 forged!", packet(a));
+			// Its own connections, other ports and what goes to the router are left alone.
+			m.send(tcp(4, 3, 2000, 80, 2, "mine"));
+			assertEquals("10.0.0.4:2000 10.0.0.3:80 mine", packet(b));
+			a.send(tcp(2, 3, 1000, 81, 2, "odd"));
+			assertEquals("10.0.0.2:1000 10.0.0.3:81 odd", packet(b));
+			a.send(frame(2, 0x0a000001, 6, segment(80, 100, 0, 2, 0, "")));
+			assertEquals(18, next(a, 1000)[47]);
+			assertNull(m.receive());
+			m.send(toChip(4, (byte) 'T', (byte) 0, (byte) 0, (byte) 0, (byte) 0));
+			a.send(hello.clone());
+			assertNull(b.receive());
+		}
+	}
+
 	/** Loses every third frame on the way, and lets the window close. */
 	@Test
 	void tcpSurvivesLossAndAClosedWindow() throws Exception {
 		try (var internet = new Internet(null, null)) {
 			Nic a = internet.connect(A);
-			for (int i = 0; i < 40; i++) internet.connect(new java.util.UUID(1, i).toString());
+			var cable = java.util.Map.of("lan", true);
+			internet.plug(a, cable);
+			for (int i = 0; i < 40; i++) internet.plug(internet.connect(new java.util.UUID(1, i).toString()), cable);
 			int gateway = 0x0a000001;
 			// Somebody else's address is not passed on, and an unknown connection is refused.
 			a.send(frame(3, gateway, 6, segment(80, 1, 0, 2, 9000, "")));
@@ -163,6 +257,10 @@ class InternetTest {
 				(spec, bytes) -> fail("no SSD"), spec -> internet.connect(spec.disk()));
 	}
 
+	private static void plug(Internet internet, Board board, java.util.Map<String, Boolean> cables) {
+		board.nics().forEach(nic -> internet.plug(nic, cables));
+	}
+
 	private static PinRef pin(ChipFile file, int slot, String name) {
 		return new PinRef(slot, file.spec().pins().stream().map(ChipSpec.Pin::name).toList().indexOf(name));
 	}
@@ -203,6 +301,11 @@ class InternetTest {
 			case ';' -> 1L << Keys.SEMICOLON;
 			case ':' -> shift | 1L << Keys.SEMICOLON;
 			case '-' -> 1L << Keys.MINUS;
+			case '=' -> 1L << Keys.EQUALS;
+			case ',' -> 1L << Keys.COMMA;
+			case '\\' -> 1L << Keys.BACKSLASH;
+			case '#' -> shift | 1L << Keys.DIGIT_0 + 3;
+			case '&' -> shift | 1L << Keys.DIGIT_0 + 7;
 			case '[' -> 1L << Keys.LEFT_BRACKET;
 			case ']' -> 1L << Keys.RIGHT_BRACKET;
 			case '|' -> shift | 1L << Keys.BACKSLASH;
@@ -236,12 +339,16 @@ class InternetTest {
 		int port = outside.getAddress().getPort();
 		String sum = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("MD5").digest(big));
 		try (var internet = new Internet(null, address -> address.isLoopbackAddress() && address.getAddress().length == 4);
-				Board one = computer(cpu, A, internet); Board two = computer(cpu, B, internet)) {
+				Board one = computer(cpu, A, internet); Board two = computer(cpu, B, internet);
+				Board middle = computer(cpu, "00000000-0000-0000-0000-00000000000c", internet)) {
+			plug(internet, one, java.util.Map.of("left", true));
+			plug(internet, two, java.util.Map.of("left", true));
+			plug(internet, middle, java.util.Map.of("left", true, "right", false));
 			assertThrows(SimException.class, () -> computer(cpu, A, internet));
 			if (Boolean.getBoolean("semiconductor.aot")) assertTrue(one.processors().getFirst().core().awaitNative());
 			var both = List.of(one, two);
 			shell(both, "", "sv32 #.*");
-			for (int i = 0; i < 100; i++) two.runProcessors(new int[][] {new int[65536]}, System.nanoTime() + 40_000_000);
+			for (int i = 0; i < 100; i++) for (Board board : List.of(two, middle)) board.runProcessors(new int[][] {new int[65536]}, System.nanoTime() + 40_000_000);
 			shell(both, "addr", "IPv7 fd05::2.0");
 			// In the game, by every kind of address.
 			for (String name : new String[] {"pc3", "10.0.0.3", "10.0.0.3.0", "fd05::3", "fd05::3.0"}) {
@@ -253,6 +360,9 @@ class InternetTest {
 			shell(both, "curl -s http://[fd05::3]/ | head -c 12", "<h1>pc3</h1>.*");
 			shell(both, "wget -q -O - http://[fd05::3.0]/ | head -c 12", "<h1>pc3</h1>.*");
 			shell(both, "web http://router/", "\\* pc3");
+			// The web server's settings.
+			shell(both, "nginx -t 2>&1 | tail -n 1", "nginx: configuration file /etc/nginx/nginx.conf test is successf");
+			shell(both, "sed -i s,#.location./pc3,location\\ /pc3, /etc/nginx/nginx.conf; nginx -s reload; sleep 2; curl -s http://pc2/pc3/ | head -c 12", "<h1>pc3</h1>.*");
 			// Outside: IPv5 with programs that never heard of it, and the router's ehttp.
 			shell(both, "web http://127.0.0.1.1:" + port + "/", "real & 127.0.0.1.1");
 			shell(both, "web ehttp://127.0.0.1.1:" + port + "/moved", "real & 127.0.0.1");
@@ -268,11 +378,24 @@ class InternetTest {
 			shell(both, "wget -O - http://127.0.0.1.2/", ".*bad address.*");
 			shell(both, "ping -c 1 1.1.1.1.1", ".*bad address.*");
 			shell(both, "ping -c 1 1.1.1.1 | grep loss", ".*100% packet loss");
+			// Somebody gets in between, and the cable without a router is no way out by itself.
+			plug(internet, two, java.util.Map.of("right", false));
+			shell(both, "ping -c 1 10.0.0.3 | grep loss", ".*100% packet loss");
+			shell(List.of(middle, one, two), "mitm -r pc3 hacked", "In the middle. Showing http on port 80.*");
+			shell(List.of(one, two, middle), "web http://pc3/", "hacked");
+			shell(List.of(one, two, middle), "curl -s -d pw=1234 http://10.0.0.3/ | grep -c Allowed", "2");
+			assertTrue(screen(middle).stream().anyMatch(l -> l.equals("pc2 > pc3  GET /  200 72") || l.startsWith("pc2 > pc3  GET /  200 ")), String.join("\n", screen(middle)));
+			assertTrue(screen(middle).contains("  > pw=1234"), String.join("\n", screen(middle)));
+			// Not what goes to the router.
+			shell(List.of(two, one, middle), "curl -s ehttp://localhost:" + port + "/", ".*real &amp; localhost.*");
+			assertFalse(String.join("", screen(middle)).contains("localhost"));
+			plug(internet, two, java.util.Map.of("left", true));
 			// Saved and loaded, the network goes on.
 			long[] state = one.saveState();
 			one.close();
 			try (Board again = computer(cpu, A, internet)) {
 				again.loadState(state);
+				plug(internet, again, java.util.Map.of("left", true));
 				assertArrayEquals(state, again.saveState());
 				shell(List.of(again, two), "web http://pc3/ | grep pc3 | head -n 1", "pc3");
 			}

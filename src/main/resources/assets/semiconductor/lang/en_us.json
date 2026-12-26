@@ -53,5 +53,10 @@
   "message.semiconductor.port_bad": "A port cannot connect to this.",
   "message.semiconductor.port_far": "Too far: a wire reaches %s blocks.",
   "message.semiconductor.port_full": "A port takes at most %s wires.",
-  "screen.semiconductor.console.close": "Esc to close"
+  "screen.semiconductor.console.close": "Esc to close",
+  "block.semiconductor.lan_cable": "LAN Cable",
+  "block.semiconductor.router": "Router",
+  "message.semiconductor.port_lan": "Virtual wires cannot carry a network. Run LAN cable right up to the case.",
+  "message.semiconductor.router_on": "MarkNet: %s computers on, real internet on",
+  "message.semiconductor.router_off": "MarkNet: %s computers on, real internet off"
 }

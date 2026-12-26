@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "CCC",
+    " B "
+  ],
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "B": "minecraft:blue_dye"
+  },
+  "result": {
+    "id": "semiconductor:lan_cable",
+    "count": 16
+  }
+}

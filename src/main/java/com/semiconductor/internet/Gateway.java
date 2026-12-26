@@ -46,6 +46,7 @@ final class Gateway implements AutoCloseable {
 				while (true) {
 					Thread.sleep(500);
 					connections.values().forEach(Tcp::tick);
+					internet.tick();
 				}
 			} catch (InterruptedException e) {
 				// Closed.
@@ -162,8 +163,9 @@ final class Gateway implements AutoCloseable {
 		reply(host, Internet.GATEWAY, 1, body);
 	}
 
-	/** Sends a packet, filling in the checksum of its ICMP, UDP or TCP header. */
+	/** Sends a packet, filling in the checksum of its ICMP, UDP or TCP header. It is lost if the cable is gone. */
 	void reply(Internet.Host host, int from, int protocol, byte[] body) {
+		if (from != Internet.CHIP && !internet.routed(host)) return;
 		int at = switch (protocol) {
 			case 1 -> 2;
 			case 6 -> 16;
@@ -195,7 +197,7 @@ final class Gateway implements AutoCloseable {
 		return sum;
 	}
 
-	private static int fold(int sum) {
+	static int fold(int sum) {
 		while (sum >>> 16 != 0) sum = (sum & 0xffff) + (sum >>> 16);
 		return ~sum & 0xffff;
 	}
@@ -353,7 +355,7 @@ final class Gateway implements AutoCloseable {
 		reply(host, Internet.GATEWAY, 17, body);
 	}
 
-	List<Integer> online() {
-		return internet.hosts.keySet().stream().sorted().toList();
+	List<Integer> online(Internet.Host host) {
+		return internet.neighbors(host);
 	}
 }

@@ -131,6 +131,10 @@ public class CaseBlock extends WorkbenchBlock {
 				|| !level.isLoaded(picked.box.pos()) || !(level.getBlockEntity(picked.box.pos()) instanceof CaseBlockEntity box)) {
 			return InteractionResult.PASS;
 		}
+		if (state.getBlock() instanceof LanCableBlock || state.getBlock() instanceof RouterBlock) {
+			serverPlayer.sendOverlayMessage(Component.translatable("message.semiconductor.port_lan"));
+			return InteractionResult.SUCCESS;
+		}
 		if (!CaseBlockEntity.accepts(state)) {
 			serverPlayer.sendOverlayMessage(Component.translatable("message.semiconductor.port_bad"));
 			return InteractionResult.PASS;

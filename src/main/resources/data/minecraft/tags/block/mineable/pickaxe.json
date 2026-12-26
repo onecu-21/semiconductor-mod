@@ -8,6 +8,8 @@
     "semiconductor:cable",
     "semiconductor:keyboard",
     "semiconductor:console",
-    "semiconductor:case"
+    "semiconductor:case",
+    "semiconductor:lan_cable",
+    "semiconductor:router"
   ]
 }

@@ -34,8 +34,17 @@ if [ -e /sys/class/net/eth0 ]; then
         mkdir -p /www
     fi
     [ -e /www/index.html ] || echo "<h1>$pc</h1><p>Edit /www/index.html on $pc to change this page.</p>" > /www/index.html
-    serve 80 /www &
-    echo "Online as $pc, $ip. Try: addr, web http://router/, web ehttp://example.com/"
+    # So are the settings of the web server.
+    if mountpoint -q /mnt; then
+        mkdir -p /mnt/nginx
+        ln -s /mnt/nginx /etc/nginx
+    else
+        mkdir -p /etc/nginx
+    fi
+    [ -e /etc/nginx/nginx.conf ] || cp /net/nginx.conf /etc/nginx/nginx.conf
+    nginx
+    echo "This is $pc, $ip. Join computers with LAN cable, and add a router for names and ehttp://"
+    echo "Try: addr, web http://10.0.0.2/, web http://router/, web ehttp://example.com/"
 fi
 export TERM=linux
 export PS1='sv32 # '

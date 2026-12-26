@@ -238,6 +238,10 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			}
 		}
 		Board board = simulation.board;
+		if (!board.nics().isEmpty() && level.getGameTime() % Lan.PERIOD == 0) {
+			var cables = Lan.at((ServerLevel) level, worldPosition);
+			board.nics().forEach(nic -> Internet.of(((ServerLevel) level).getServer()).plug(nic, cables));
+		}
 		long[] inputs = new long[board.inputs().size()];
 		for (int i = 0; i < inputs.length; i++) {
 			BoardDesign.Connector connector = board.inputs().get(i);

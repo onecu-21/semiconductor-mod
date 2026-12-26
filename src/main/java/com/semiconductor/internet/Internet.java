@@ -5,14 +5,21 @@ import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -20,19 +27,46 @@ import net.minecraft.world.level.storage.LevelResource;
 import com.semiconductor.sim.Nic;
 import com.semiconductor.sim.SimException;
 
-/** Joins every network chip in a world. Computers send each other plain IPv4; the {@link Gateway} does the rest. */
+/**
+ * MarkNet: joins the network chips in a world that share a run of LAN cable. Computers send each
+ * other plain IPv4. On a cable with a router, the {@link Gateway} does the rest.
+ *
+ * <p>A computer between two runs of cable keeps them apart, unless it asks its chip to pass
+ * everything on. Then it also gets the connections to one port that go through it, whoever
+ * they are for. What goes to the router stays private: it may be for the real internet.
+ */
 public final class Internet implements AutoCloseable {
 	/** 10.0.0.1 */
 	static final int GATEWAY = 0x0a000001;
+	/** 10.255.255.254, where a computer talks to its own network chip. */
+	static final int CHIP = 0x0afffffe;
+	private static final long TAP_NANOS = 10_000_000_000L;
+	private static final int TAPPED_CONNECTIONS = 1024;
 	private static final int MAX_HOSTS = 65534;
 	private static final int QUEUED_FRAMES = 1024;
 	private static final Map<MinecraftServer, Internet> WORLDS = new WeakHashMap<>();
+
+	/** The connections to one port that a computer in the middle takes over, and the port it takes them on. */
+	private record Tap(int port, int listener, long until) {}
+
+	/** Where a computer gets to: for each other one, the one in the middle that is nearest, if any. */
+	private record Routes(Map<Integer, Optional<Host>> hosts, boolean router) {}
 
 	/** One computer's connection. */
 	final class Host implements Nic {
 		final String id;
 		final int number;
 		private final BlockingQueue<byte[]> frames = new ArrayBlockingQueue<>(QUEUED_FRAMES);
+		/** The runs of cable it touches, and whether there is a router on each. */
+		private volatile Map<String, Boolean> cables = Map.of();
+		private volatile Tap tap;
+		/** Computer and port to the address and port it wanted. */
+		private final Map<Integer, long[]> tapped = Collections.synchronizedMap(new LinkedHashMap<>() {
+			@Override
+			protected boolean removeEldestEntry(Map.Entry<Integer, long[]> eldest) {
+				return size() > TAPPED_CONNECTIONS;
+			}
+		});
 
 		private Host(String id, int number) {
 			this.id = id;
@@ -65,7 +99,10 @@ public final class Internet implements AutoCloseable {
 
 		@Override
 		public void close() {
-			if (hosts.remove(number, this)) gateway.dropped(this);
+			if (hosts.remove(number, this)) {
+				changed();
+				gateway.dropped(this);
+			}
 		}
 	}
 
@@ -74,6 +111,8 @@ public final class Internet implements AutoCloseable {
 	private final List<String> ids = new ArrayList<>();
 	final Map<Integer, Host> hosts = new ConcurrentHashMap<>();
 	private final Gateway gateway;
+	/** Worked out when needed, and replaced when anything changes. */
+	private volatile Map<Host, Routes> routes = new ConcurrentHashMap<>();
 
 	/**
 	 * @param file remembers which chip has which address; null to forget
@@ -132,7 +171,76 @@ public final class Internet implements AutoCloseable {
 		if (hosts.putIfAbsent(host.number, host) != null) {
 			throw new SimException("another board is using this network chip");
 		}
+		changed();
 		return host;
+	}
+
+	/** Tells which runs of cable a chip is on now, by any name, and whether each has a router. */
+	public void plug(Nic nic, Map<String, Boolean> cables) {
+		if (nic instanceof Host host && !host.cables.equals(cables)) {
+			host.cables = Map.copyOf(cables);
+			changed();
+		}
+	}
+
+	/** How many computers are on any of these runs of cable. */
+	public int count(Set<String> cables) {
+		return (int) hosts.values().stream().filter(h -> h.cables.keySet().stream().anyMatch(cables::contains)).count();
+	}
+
+	public boolean outside() {
+		return gateway.outside();
+	}
+
+	private void changed() {
+		routes = new ConcurrentHashMap<>();
+	}
+
+	/** Forgets computers in the middle that no longer pass anything on. */
+	void tick() {
+		for (Host host : hosts.values()) {
+			Tap tap = host.tap;
+			if (tap != null && System.nanoTime() - tap.until > 0) {
+				host.tap = null;
+				changed();
+			}
+		}
+	}
+
+	private Routes routes(Host from) {
+		return routes.computeIfAbsent(from, f -> {
+			var found = new HashMap<Integer, Optional<Host>>();
+			var seen = new HashMap<String, Optional<Host>>();
+			var open = new ArrayDeque<String>();
+			boolean router = false;
+			for (String cable : f.cables.keySet()) {
+				seen.put(cable, Optional.empty());
+				open.add(cable);
+			}
+			while (!open.isEmpty()) {
+				String cable = open.remove();
+				Optional<Host> middle = seen.get(cable);
+				for (Host host : hosts.values()) {
+					Boolean routed = host.cables.get(cable);
+					if (routed == null) continue;
+					router |= routed;
+					if (host == f || found.putIfAbsent(host.number, middle) != null || host.tap == null) continue;
+					for (String next : host.cables.keySet()) {
+						if (seen.putIfAbsent(next, Optional.of(middle.orElse(host))) == null) open.add(next);
+					}
+				}
+			}
+			return new Routes(found, router);
+		});
+	}
+
+	boolean routed(Host host) {
+		return routes(host).router;
+	}
+
+	/** The numbers of the computers that this one can reach, and its own. */
+	List<Integer> neighbors(Host host) {
+		return Stream.concat(Stream.of(host.number), routes(host).hosts.keySet().stream()).sorted().toList();
 	}
 
 	/** Shows the address, so that a computer knows its own: 02:05 and then the IPv4 address. */
@@ -155,12 +263,13 @@ public final class Internet implements AutoCloseable {
 			// Asking for an address or answering, as the sender it is.
 			if (word(frame, 28) != from.ip()) return;
 			int target = word(frame, 38);
-			if (target == GATEWAY && half(frame, 20) == 1) {
+			if (target == CHIP || target == GATEWAY && routed(from)) {
+				if (half(frame, 20) != 1) return;
 				byte[] reply = frame.clone();
 				System.arraycopy(from.mac(), 0, reply, 0, 6);
-				System.arraycopy(mac(GATEWAY), 0, reply, 6, 6);
+				System.arraycopy(mac(target), 0, reply, 6, 6);
 				reply[21] = 2;
-				System.arraycopy(mac(GATEWAY), 0, reply, 22, 6);
+				System.arraycopy(mac(target), 0, reply, 22, 6);
 				System.arraycopy(frame, 38, reply, 28, 4);
 				System.arraycopy(from.mac(), 0, reply, 32, 6);
 				System.arraycopy(frame, 28, reply, 38, 4);
@@ -171,14 +280,85 @@ public final class Internet implements AutoCloseable {
 		} else if (type == 0x0800 && word(frame, 26) == from.ip()) {
 			int to = word(frame, 2);
 			if (half(frame, 0) != 0x0205) return;
-			if (to == GATEWAY) gateway.receive(from, frame);
+			if (to == CHIP) control(from, frame);
+			else if (to == GATEWAY && routed(from)) gateway.receive(from, frame);
 			else forward(from, to, frame);
 		}
 	}
 
 	private void forward(Host from, int ip, byte[] frame) {
 		Host to = ip >>> 16 == 10 << 8 ? hosts.get(ip & 0xffff) : null;
-		if (to != null && to != from) to.deliver(frame);
+		if (to == null || to == from) return;
+		Optional<Host> middle = routes(from).hosts.get(to.number);
+		if (middle == null) return;
+		int tcp = 14 + (frame[14] & 15) * 4;
+		if (half(frame, 12) == 0x0800 && frame[23] == 6 && (half(frame, 20) & 0x1fff) == 0 && tcp >= 34 && tcp + 20 <= frame.length) {
+			int port = half(frame, tcp), wanted = half(frame, tcp + 2);
+			Tap tap = middle.map(h -> h.tap).orElse(null);
+			if (tap != null && wanted == tap.port) {
+				Host host = middle.get();
+				int key = from.number << 16 | port;
+				// The start of a connection.
+				if ((frame[tcp + 13] & 0x12) == 2) host.tapped.put(key, new long[] {word(frame, 30), wanted});
+				if (host.tapped.containsKey(key)) {
+					redirect(frame, 30, host.ip(), tcp + 2, tap.listener);
+					System.arraycopy(host.mac(), 0, frame, 0, 6);
+					host.deliver(frame);
+					return;
+				}
+			}
+			// The answer comes from whom it was meant for.
+			long[] meant = from.tap != null && port == from.tap.listener ? from.tapped.get(to.number << 16 | wanted) : null;
+			if (meant != null) {
+				redirect(frame, 26, (int) meant[0], tcp, (int) meant[1]);
+				System.arraycopy(mac((int) meant[0]), 0, frame, 6, 6);
+			}
+		}
+		to.deliver(frame);
+	}
+
+	/** Changes an address and a port of a TCP packet, and both checksums with them. */
+	private static void redirect(byte[] frame, int ipAt, int ip, int portAt, int port) {
+		int tcp = 14 + (frame[14] & 15) * 4;
+		int address = (~half(frame, ipAt) & 0xffff) + (~half(frame, ipAt + 2) & 0xffff) + (ip >>> 16) + (ip & 0xffff);
+		int both = address + (~half(frame, portAt) & 0xffff) + port;
+		Tcp.put(frame, 24, Gateway.fold((~half(frame, 24) & 0xffff) + address), 2);
+		Tcp.put(frame, tcp + 16, Gateway.fold((~half(frame, tcp + 16) & 0xffff) + both), 2);
+		Tcp.put(frame, ipAt, ip, 4);
+		Tcp.put(frame, portAt, port, 2);
+	}
+
+	/**
+	 * A computer's word to its own chip, by UDP. T, a port and a listener: pass everything on, and
+	 * give me the connections to that port; to be repeated. Q, an address and a port: whom did that
+	 * one want? Port 0 stops it.
+	 */
+	private void control(Host host, byte[] frame) {
+		int udp = 14 + (frame[14] & 15) * 4, data = udp + 8;
+		if (frame[23] != 17 || udp < 34 || data + 5 > frame.length || (half(frame, 20) & 0x3fff) != 0) return;
+		byte[] answer;
+		if (frame[data] == 'T') {
+			int port = half(frame, data + 1), listener = half(frame, data + 3);
+			boolean before = host.tap != null;
+			host.tap = port == 0 || listener == 0 ? null : new Tap(port, listener, System.nanoTime() + TAP_NANOS);
+			if (before != (host.tap != null)) changed();
+			answer = new byte[] {(byte) host.cables.size()};
+		} else if (frame[data] == 'Q' && data + 7 <= frame.length) {
+			long[] meant = host.tapped.get((word(frame, data + 1) & 0xffff) << 16 | half(frame, data + 5));
+			answer = new byte[6];
+			if (meant != null) {
+				Tcp.put(answer, 0, (int) meant[0], 4);
+				Tcp.put(answer, 4, (int) meant[1], 2);
+			}
+		} else {
+			return;
+		}
+		byte[] body = new byte[8 + answer.length];
+		Tcp.put(body, 0, half(frame, udp + 2), 2);
+		Tcp.put(body, 2, half(frame, udp), 2);
+		Tcp.put(body, 4, body.length, 2);
+		System.arraycopy(answer, 0, body, 8, answer.length);
+		gateway.reply(host, CHIP, 17, body);
 	}
 
 	@Override
