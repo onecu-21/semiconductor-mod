@@ -182,7 +182,7 @@ With the JVM options above, a single unwired chip can use the verified module if
 
 ## RV32IM processor chips
 
-Run `chipc build examples/rv32` with the tool and mod built from this checkout. The [example](examples/rv32) runs a bare-metal RV32IM binary on the PCB with 4-bit GPIO, a 64-bit keyboard input and a 256×256 framebuffer. Wire `screen` directly to a 41-bit display connector. The [Doom example](examples/doom/README.md) builds on it; its instructions are in Korean and that directory is GPL-2.0-or-later. A [Linux chip](examples/linux/README.md) boots a NOMMU kernel to a shell (also in Korean). On Linux with GCC or Clang installed, the JVM option `-Dsemiconductor.aot=true` runs these chips faster.
+Run `chipc build examples/rv32` with version 0.10.0 or later of the tool and mod. The [example](examples/rv32) runs a bare-metal RV32IM binary on the PCB with 4-bit GPIO, a 64-bit keyboard input and a 256×256 framebuffer. Wire `screen` directly to a 41-bit display connector. The [Doom example](examples/doom/README.md) builds on it; its instructions are in Korean and that directory is GPL-2.0-or-later. A [Linux chip](examples/linux/README.md) boots a NOMMU kernel to a shell (also in Korean). On Linux with GCC or Clang installed, the JVM option `-Dsemiconductor.aot=true` runs these chips faster.
 
 Build a separate [Sv32 CPU and DRAM](examples/sv32/README.md) and connect their `dram` pins on the PCB. The example firmware stores a line of keyboard input in a virtual page and reads it back. The [Sv32 Linux example](examples/sv32-linux/README.md) boots BusyBox on the same DRAM. Add an [SSD](examples/ssd/README.md) of up to 1 GiB to keep files when the power is off.
 
