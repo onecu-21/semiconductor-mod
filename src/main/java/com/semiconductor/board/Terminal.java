@@ -309,6 +309,35 @@ public final class Terminal {
 		return text.toString().stripTrailing();
 	}
 
+	/** Every cell with the cursor drawn in, for {@link #foreground(int)} and {@link #background(int)}. */
+	public int[] text() {
+		int[] text = cells.clone();
+		if (!hidden) {
+			int cursor = y * COLS + Math.min(x, COLS - 1);
+			int cell = text[cursor];
+			text[cursor] = cell & 255 | (cell >>> 12 & 15) << 8 | (cell >>> 8 & 15) << 12;
+		}
+		return text;
+	}
+
+	public static int[] blank() {
+		int[] text = new int[CELLS];
+		Arrays.fill(text, PLAIN);
+		return text;
+	}
+
+	public static char character(int cell) {
+		return (char) (cell(cell) & 255);
+	}
+
+	public static int foreground(int cell) {
+		return COLORS[cell >>> 8 & 15];
+	}
+
+	public static int background(int cell) {
+		return COLORS[cell >>> 12 & 15];
+	}
+
 	public void draw(int[] frame) {
 		int cursor = hidden ? -1 : y * COLS + Math.min(x, COLS - 1);
 		for (int i = 0; i < CELLS; i++) {

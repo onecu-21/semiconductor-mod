@@ -11,6 +11,7 @@ import net.minecraft.core.WritableRegistry;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientBlockEntityEvents;
 
 import com.semiconductor.net.Payloads;
+import com.semiconductor.world.ConsoleBlockEntity;
 import com.semiconductor.world.DisplayBlockEntity;
 import com.semiconductor.world.Content;
 
@@ -21,6 +22,8 @@ public class SemiconductorModClient implements ClientModInitializer {
 				Content.DISPLAY_ENTITY, context -> new DisplayRenderer());
 		BlockEntityRenderers.register((WritableRegistry<BlockEntityRendererProvider<?, ?>>) BuiltInClientRegistries.BLOCK_ENTITY_RENDERER,
 				Content.RGB_LAMP_ENTITY, context -> new RgbLampRenderer());
+		BlockEntityRenderers.register((WritableRegistry<BlockEntityRendererProvider<?, ?>>) BuiltInClientRegistries.BLOCK_ENTITY_RENDERER,
+				Content.CONSOLE_ENTITY, context -> new ConsoleRenderer(context.font()));
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.LampColor.TYPE, (payload, context) ->
 				context.client().setScreenAndShow(new ColorScreen(payload.pos(), payload.color())));
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenTerminal.TYPE, (payload, context) ->
@@ -40,8 +43,16 @@ public class SemiconductorModClient implements ClientModInitializer {
 				DisplayTextures.release(entity.getBlockPos());
 			}
 		});
-		ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenKeyboard.TYPE,
-				(payload, context) -> context.client().gui.setScreen(new KeyboardScreen(payload.pos())));
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.ConsoleText.TYPE, (payload, context) -> {
+			if (context.client().level != null && context.client().level.getBlockEntity(payload.pos()) instanceof ConsoleBlockEntity console) {
+				console.patch(payload.row(), payload.cells());
+			}
+		});
+		ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenKeyboard.TYPE, (payload, context) -> {
+			var level = context.client().level;
+			boolean console = level != null && level.getBlockEntity(payload.pos()) instanceof ConsoleBlockEntity;
+			context.client().gui.setScreen(console ? new ConsoleScreen(payload.pos()) : new KeyboardScreen(payload.pos()));
+		});
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.BoardView.TYPE, (payload, context) -> {
 			if (context.client().gui.screen() instanceof BoardScreen screen && screen.pos().equals(payload.pos())) {
 				screen.update(payload);

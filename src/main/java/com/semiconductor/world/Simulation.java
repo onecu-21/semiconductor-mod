@@ -29,9 +29,10 @@ final class Simulation {
 
 	/**
 	 * What one step produced, per board output: the value at its end and, for
-	 * display connectors, the pixels written ({@link #UNTOUCHED} elsewhere).
+	 * display connectors, the pixels written ({@link #UNTOUCHED} elsewhere) and
+	 * the characters if a console chip drives it.
 	 */
-	record Step(long[] outputs, int[][] frames) {
+	record Step(long[] outputs, int[][] frames, int[][] texts) {
 	}
 
 	static final int UNTOUCHED = -1;
@@ -47,7 +48,7 @@ final class Simulation {
 	 * @return the finished step, or null while there is none; a new step is only
 	 *         started after the previous one was collected
 	 */
-	Step exchange(long[] inputs) {
+	Step exchange(long[] inputs, long[] typed) {
 		Step finished = null;
 		if (step != null) {
 			if (!step.isDone()) {
@@ -55,11 +56,11 @@ final class Simulation {
 			}
 			finished = await();
 		}
-		step = WORKERS.submit(() -> run(inputs));
+		step = WORKERS.submit(() -> run(inputs, typed));
 		return finished;
 	}
 
-	private Step run(long[] inputs) {
+	private Step run(long[] inputs, long[] typed) {
 		var circuit = board.circuit();
 		for (int i = 0; i < inputs.length; i++) {
 			circuit.setInput(i, inputs[i]);
@@ -95,17 +96,19 @@ final class Simulation {
 			}
 		};
 		long deadline = System.nanoTime() + BUDGET_NANOS;
-		board.runProcessors(frames, deadline);
+		board.runProcessors(frames, typed, deadline);
 		if (displays == 1) {
 			circuit.runFrame(board.cyclesPerTick(), deadline, display, frames[display]);
 		} else {
 			circuit.run(board.cyclesPerTick(), deadline, sample);
 		}
 		long[] outputs = new long[count];
+		int[][] texts = new int[count][];
 		for (int i = 0; i < count; i++) {
 			outputs[i] = circuit.output(i);
+			texts[i] = board.text(i);
 		}
-		return new Step(outputs, frames);
+		return new Step(outputs, frames, texts);
 	}
 
 	private Step await() {

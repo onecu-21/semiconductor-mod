@@ -1,0 +1,23 @@
+{
+  "providers": [
+    {
+      "type": "space",
+      "advances": {
+        " ": 6,
+        "\ue00d": -3,
+        "\ue00e": -2,
+        "\ue00f": -1,
+        "\ue011": 1,
+        "\ue012": 2,
+        "\ue013": 3,
+        "\ue014": 4,
+        "\ue015": 5,
+        "\ue016": 6
+      }
+    },
+    {
+      "type": "reference",
+      "id": "minecraft:include/default"
+    }
+  ]
+}

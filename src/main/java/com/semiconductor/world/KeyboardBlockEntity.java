@@ -6,6 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** What is being typed on a keyboard right now. Nothing of it is saved. */
@@ -20,7 +21,11 @@ public class KeyboardBlockEntity extends BlockEntity {
 	private int last = -1;
 
 	public KeyboardBlockEntity(BlockPos pos, BlockState state) {
-		super(Content.KEYBOARD_ENTITY, pos, state);
+		this(Content.KEYBOARD_ENTITY, pos, state);
+	}
+
+	protected KeyboardBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+		super(type, pos, state);
 	}
 
 	/**

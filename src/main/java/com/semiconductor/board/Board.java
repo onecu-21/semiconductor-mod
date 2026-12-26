@@ -50,12 +50,27 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		}
 	}
 
+	/** The characters on a console chip's screen output, or null for any other output. */
+	public int[] text(int output) {
+		for (Cpu cpu : processors) {
+			if (cpu.console != null && cpu.displays.contains(output)) return cpu.console.text();
+		}
+		return null;
+	}
+
 	public void runProcessors(int[][] frames, long deadline) {
+		runProcessors(frames, new long[outputs.size()], deadline);
+	}
+
+	/** @param typed keys sent back by the console on each output, besides those on the keys pin */
+	public void runProcessors(int[][] frames, long[] typed, long deadline) {
 		if (processors.isEmpty()) return;
 		circuit.settle();
 		// All cores sample the same pre-tick state, independent of slot order.
 		for (Cpu cpu : processors) {
-			cpu.sample(circuit.output(cpu.sense + 1), (int) circuit.output(cpu.sense));
+			long keys = circuit.output(cpu.sense + 1);
+			for (int index : cpu.displays) keys |= typed[index];
+			cpu.sample(keys, (int) circuit.output(cpu.sense));
 		}
 		// Clocked logic runs after the CPUs, so it keeps one share of the time budget.
 		int remaining = processors.size() + (circuit.clocked() ? 1 : 0);

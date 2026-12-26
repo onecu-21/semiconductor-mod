@@ -42,5 +42,7 @@
   "message.semiconductor.panel_split": "Screen split apart",
   "message.semiconductor.panel_bad": "Pick two corners of one flat rectangle of displays facing the same way (up to %s×%1$s)",
   "block.semiconductor.keyboard": "Keyboard",
-  "screen.semiconductor.typing": "Typing on the keyboard — Esc to stop"
+  "screen.semiconductor.typing": "Typing on the keyboard — Esc to stop",
+  "block.semiconductor.console": "Console",
+  "screen.semiconductor.console.close": "Esc to close"
 }

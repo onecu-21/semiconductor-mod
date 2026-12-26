@@ -206,7 +206,18 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			int signal = level.getSignal(worldPosition.relative(side), side);
 			inputs[i] = connector.width() == 1 ? (signal > 0 ? 1 : 0) : signal;
 		}
-		Simulation.Step step = simulation.exchange(inputs);
+		// A console answers on the connector that feeds it.
+		long[] typed = new long[board.outputs().size()];
+		for (int i = 0; i < typed.length; i++) {
+			BoardDesign.Connector connector = board.outputs().get(i);
+			if (BoardDesign.isDisplay(connector.width())) {
+				BlockPos pos = worldPosition.relative(Direction.from3DDataValue(connector.side()));
+				for (ConsoleBlockEntity console : attached(pos, ConsoleBlockEntity.class)) {
+					typed[i] |= console.keys();
+				}
+			}
+		}
+		Simulation.Step step = simulation.exchange(inputs, typed);
 		if (step != null) {
 			int[] next = new int[BoardDesign.SIDES];
 			for (int i = 0; i < step.outputs().length; i++) {
@@ -215,6 +226,11 @@ public class WorkbenchBlockEntity extends BlockEntity {
 					Direction side = Direction.from3DDataValue(connector.side());
 					for (DisplayBlockEntity display : displays(worldPosition.relative(side))) {
 						display.draw(step.frames()[i]);
+					}
+					if (step.texts()[i] != null) {
+						for (ConsoleBlockEntity console : attached(worldPosition.relative(side), ConsoleBlockEntity.class)) {
+							console.show(step.texts()[i]);
+						}
 					}
 				} else {
 					next[connector.side()] = connector.width() == 1 ? (int) step.outputs()[i] * 15 : (int) step.outputs()[i];
@@ -226,39 +242,34 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		}
 	}
 
-	/** The display at the position, or every display on the cable that starts there. */
-	private Set<DisplayBlockEntity> displays(BlockPos pos) {
-		Set<DisplayBlockEntity> found = new LinkedHashSet<>();
+	/** The device at the position, or every such device on the cable that starts there. */
+	private <T extends BlockEntity> Set<T> attached(BlockPos pos, Class<T> type) {
+		Set<T> found = new LinkedHashSet<>();
 		if (level.getBlockState(pos).getBlock() instanceof CableBlock) {
 			for (BlockPos cable : CableBlock.network(level, pos)) {
 				for (Direction direction : Direction.values()) {
-					if (level.getBlockEntity(cable.relative(direction)) instanceof DisplayBlockEntity display) {
-						found.add(display.screen());
+					BlockEntity entity = level.getBlockEntity(cable.relative(direction));
+					if (type.isInstance(entity)) {
+						found.add(type.cast(entity));
 					}
 				}
 			}
-		} else if (level.getBlockEntity(pos) instanceof DisplayBlockEntity display) {
-			found.add(display.screen());
+		} else if (type.isInstance(level.getBlockEntity(pos))) {
+			found.add(type.cast(level.getBlockEntity(pos)));
 		}
 		return found;
 	}
 
+	private Set<DisplayBlockEntity> displays(BlockPos pos) {
+		Set<DisplayBlockEntity> screens = new LinkedHashSet<>();
+		attached(pos, DisplayBlockEntity.class).forEach(display -> screens.add(display.screen()));
+		return screens;
+	}
+
 	/** What the keyboards at the position, or on the cable there, are sending. */
 	private long typed(BlockPos pos, int width) {
-		Set<KeyboardBlockEntity> found = new LinkedHashSet<>();
-		if (level.getBlockState(pos).getBlock() instanceof CableBlock) {
-			for (BlockPos cable : CableBlock.network(level, pos)) {
-				for (Direction direction : Direction.values()) {
-					if (level.getBlockEntity(cable.relative(direction)) instanceof KeyboardBlockEntity keyboard) {
-						found.add(keyboard);
-					}
-				}
-			}
-		} else if (level.getBlockEntity(pos) instanceof KeyboardBlockEntity keyboard) {
-			found.add(keyboard);
-		}
 		long value = 0;
-		for (KeyboardBlockEntity keyboard : found) {
+		for (KeyboardBlockEntity keyboard : attached(pos, KeyboardBlockEntity.class)) {
 			if (width == BoardDesign.KEYS_WIDTH) {
 				value |= keyboard.keys();
 			} else if (value == 0) {

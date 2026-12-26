@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "redstone",
+  "ingredients": [
+    "semiconductor:display",
+    "semiconductor:keyboard"
+  ],
+  "result": {
+    "id": "semiconductor:console",
+    "count": 1
+  }
+}

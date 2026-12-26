@@ -58,7 +58,22 @@ public final class Payloads {
 		}
 	}
 
-	/** Server to client: start typing on this keyboard. */
+	/** Changed rows of a console, each a full line of cells. */
+	public record ConsoleText(BlockPos pos, int row, int[] cells) implements CustomPacketPayload {
+		public static final Type<ConsoleText> TYPE = of("console_text");
+		public static final StreamCodec<RegistryFriendlyByteBuf, ConsoleText> CODEC = StreamCodec.of((b, p) -> {
+			b.writeBlockPos(p.pos);
+			b.writeVarInt(p.row);
+			b.writeVarIntArray(p.cells);
+		}, b -> new ConsoleText(b.readBlockPos(), b.readVarInt(), b.readVarIntArray()));
+
+		@Override
+		public Type<ConsoleText> type() {
+			return TYPE;
+		}
+	}
+
+	/** Server to client: start typing on this keyboard or console. */
 	public record OpenKeyboard(BlockPos pos) implements CustomPacketPayload {
 		public static final Type<OpenKeyboard> TYPE = of("open_keyboard");
 		public static final StreamCodec<RegistryFriendlyByteBuf, OpenKeyboard> CODEC = StreamCodec.of(

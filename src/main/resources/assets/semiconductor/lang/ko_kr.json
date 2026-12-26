@@ -42,5 +42,7 @@
   "message.semiconductor.panel_split": "화면을 풀었습니다",
   "message.semiconductor.panel_bad": "같은 방향을 보는 디스플레이로 된 평평한 사각형의 두 꼭짓점을 고르세요 (최대 %s×%1$s)",
   "block.semiconductor.keyboard": "키보드",
-  "screen.semiconductor.typing": "키보드 입력 중 — Esc로 끝내기"
+  "screen.semiconductor.typing": "키보드 입력 중 — Esc로 끝내기",
+  "block.semiconductor.console": "콘솔",
+  "screen.semiconductor.console.close": "Esc로 닫기"
 }

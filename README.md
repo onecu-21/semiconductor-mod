@@ -141,6 +141,17 @@ input [8:0]  key     // {down, character} of the latest key; arrows are 0x80..0x
 See [examples/keyboard](examples/keyboard). Craft it from three stone buttons
 over iron, redstone, iron.
 
+## Console
+
+One block with a keyboard and a 64×32 text screen, for [Linux](examples/linux/README.md)
+and [Sv32](examples/sv32/README.md) chips. Put it next to a workbench face, or on a
+cable there, and connect the chip's 41-bit `screen` output to that face. Keys go back
+over the same connection, so `keys` can stay unconnected. Right-click to use it full
+screen; Esc closes it. The text also shows on the front of the block.
+
+It only draws characters. Chips that draw pixels, such as Verilog and Doom chips,
+need a display. Craft it from a display and a keyboard.
+
 ## Speed
 
 A running board is compiled to JVM code, which is many times faster than

@@ -21,11 +21,13 @@ import com.semiconductor.chip.ChipFile;
 import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.client.BoardScreen;
 import com.semiconductor.client.ColorScreen;
+import com.semiconductor.client.ConsoleScreen;
 import com.semiconductor.client.TerminalScreen;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Payloads;
 import com.semiconductor.world.BoardItem;
 import com.semiconductor.world.ChipLibrary;
+import com.semiconductor.world.ConsoleBlockEntity;
 import com.semiconductor.world.RgbLampBlockEntity;
 import com.semiconductor.world.WorkbenchBlockEntity;
 
@@ -119,6 +121,54 @@ public class ScreenTests implements FabricClientGameTest {
 			context.waitForScreen(ColorScreen.class);
 			context.takeScreenshot("color-picker");
 			context.setScreen(() -> null);
+
+			// A console above a computer, at eye level: typed on for real, then read off the block.
+			for (int i = 0; i < 3; i++) server.runCommand("setblock " + at(feet.offset(1 - i, 0, 2)) + " minecraft:air");
+			server.runCommand("setblock " + at(driver) + " semiconductor:pcb_workbench");
+			server.runCommand("setblock " + at(screen) + " semiconductor:console[facing=north]");
+			server.runOnServer(s -> {
+				var cpu = ChipLibraryAccess.add(s, ServerTests.chip("sv32"));
+				var dram = ChipLibraryAccess.add(s, ServerTests.chip("dram"));
+				int up = Direction.UP.get3DDataValue();
+				var design = BoardDesign.EMPTY.withChip(0, cpu).withChip(1, dram)
+						.withWire(new BoardDesign.PinRef(0, pinIndex(cpu, "dram")), new BoardDesign.PinRef(1, 0))
+						.withConnector(up, new BoardDesign.Connector(up, new BoardDesign.PinRef(0, pinIndex(cpu, "screen")), 0, BoardDesign.WIDE_DISPLAY_WIDTH));
+				bench(s, driver).act(player(s), BoardAction.POWER, 0, 0, 0, 0);
+				bench(s, driver).act(player(s), BoardAction.REMOVE, 0, 0, 0, 0);
+				bench(s, driver).install(player(s), BoardItem.of(design));
+				bench(s, driver).act(player(s), BoardAction.POWER, 1, 0, 0, 0);
+				player(s).getInventory().clearContent();
+			});
+			context.waitTicks(40);
+			server.runCommand("tp @a " + (screen.getX() + 0.5) + " " + (screen.getY() - 1) + " " + (screen.getZ() - 1.2) + " 0 0");
+			context.waitTicks(20);
+			context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_RIGHT);
+			context.waitForScreen(ConsoleScreen.class);
+			for (int key : new int[] {InputConstants.KEY_H, InputConstants.KEY_I, InputConstants.KEY_RETURN}) {
+				context.getInput().holdKeyFor(key, 3);
+				context.waitTicks(3);
+			}
+			context.waitTicks(10);
+			context.takeScreenshot("console");
+			context.runOnClient(client -> {
+				var console = (ConsoleBlockEntity) client.level.getBlockEntity(screen);
+				check(console.line(0).equals("Sv32 DRAM ready") && console.line(1).contains("hi"), "console: " + console.line(1));
+				// Every color, for the screenshots.
+				int[] cells = new int[128];
+				for (int i = 0; i < cells.length; i++) cells[i] = ' ' + i % 95 | i / 4 % 16 << 8 | (i < 64 ? 0 : 15 - i / 4 % 16) << 12;
+				console.patch(6, cells);
+			});
+			context.waitTicks(5);
+			context.takeScreenshot("console-colors");
+			context.getInput().resizeWindow(1920, 1080);
+			context.waitTicks(5);
+			context.takeScreenshot("console-1080p");
+			context.getInput().resizeWindow(854, 480);
+			context.waitTicks(5);
+			context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+			context.waitTicks(5);
+			context.runOnClient(client -> check(client.gui.screen() == null, "Esc did not close the console"));
+			context.takeScreenshot("console-block");
 		}
 	}
 

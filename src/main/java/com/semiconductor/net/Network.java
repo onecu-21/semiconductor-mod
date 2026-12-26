@@ -39,6 +39,7 @@ public final class Network {
 		toClient.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);
 		toClient.register(Payloads.OpenKeyboard.TYPE, Payloads.OpenKeyboard.CODEC);
 		toClient.register(Payloads.DisplayPatch.TYPE, Payloads.DisplayPatch.CODEC);
+		toClient.register(Payloads.ConsoleText.TYPE, Payloads.ConsoleText.CODEC);
 		var toServer = PayloadTypeRegistry.serverboundPlay();
 		toServer.register(Payloads.Typed.TYPE, Payloads.Typed.CODEC);
 		toServer.register(Payloads.LampColor.TYPE, Payloads.LampColor.CODEC);

@@ -19,6 +19,7 @@ import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Network;
 import com.semiconductor.world.Content;
+import com.semiconductor.world.ConsoleBlockEntity;
 import com.semiconductor.world.DisplayBlock;
 import com.semiconductor.world.DisplayBlockEntity;
 import com.semiconductor.world.KeyboardBlockEntity;
@@ -116,6 +117,41 @@ public class ServerTests {
 		helper.startSequence()
 				.thenWaitUntil(() -> helper.assertTrue(display.pixel(1, 0) != display.pixel(0, 0)
 						&& display.pixel(0, 8) != display.pixel(3, 8), "Sv32 prompt missing"))
+				.thenSucceed();
+	}
+
+	@GameTest(maxTicks = 200)
+	public void consoleShowsTextAndTypesOnOneConnector(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "sv32");
+		Network.issue(player, chip("dram"));
+		bench.act(player, BoardAction.PLACE, find(player, Content.CHIP_ITEM), 1, 0, 0);
+		bench.act(player, BoardAction.WIRE, pin(bench, "dram"), 1 << 8, 0, 0);
+		// Through a cable, with nothing on the keys pin.
+		helper.setBlock(BENCH.east(), Content.CABLE);
+		BlockPos at = BENCH.east(2);
+		helper.setBlock(at, Content.CONSOLE);
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "screen"), 0, BoardDesign.WIDE_DISPLAY_WIDTH);
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(bench.powered(), "Sv32 board did not start");
+		ConsoleBlockEntity console = helper.getBlockEntity(at, ConsoleBlockEntity.class);
+		var world = helper.absolutePos(at);
+		player.snapTo(world.getX() + 0.5, world.getY() + 1, world.getZ() + 0.5);
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(console.line(0).equals("Sv32 DRAM ready") && console.line(1).startsWith(">"),
+						"no prompt: " + console.line(0) + " / " + console.line(1)))
+				.thenExecute(() -> console.type(player, 1L << Keys.A + 7, Keys.A + 7))
+				.thenWaitUntil(() -> helper.assertTrue(console.line(1).contains("h"), "no echo: " + console.line(1)))
+				.thenExecute(() -> {
+					console.type(player, 0, -1);
+					var registries = helper.getLevel().registryAccess();
+					var copy = (ConsoleBlockEntity) BlockEntity.loadStatic(world, console.getBlockState(), console.saveWithFullMetadata(registries), registries);
+					helper.assertTrue(copy.line(1).equals(console.line(1)), "text not saved");
+					// Rows from the network must not reach outside the screen.
+					copy.patch(31, new int[65]);
+					copy.patch(-1, new int[64]);
+					copy.patch(Integer.MAX_VALUE, new int[64]);
+				})
 				.thenSucceed();
 	}
 
