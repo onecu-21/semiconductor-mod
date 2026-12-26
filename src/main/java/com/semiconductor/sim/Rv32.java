@@ -89,6 +89,7 @@ public final class Rv32 {
 	/** RAM outside the heap once native code runs this CPU, and that code. */
 	private Rv32Native.Memory memory;
 	private Rv32Native code;
+	private VirtioDisk disk;
 	private boolean accelerated;
 
 	/** Switches to native code when it is enabled and ready. Until then, and without a compiler, Java runs. */
@@ -102,6 +103,11 @@ public final class Rv32 {
 	/** For tests. Game ticks never wait here. */
 	public boolean awaitNative() {
 		return accelerated && Rv32Native.await(kind()) != null;
+	}
+
+	/** Adds the disk the machine was built for. Call after {@link #accelerate}: compilers are tried without it. */
+	public void attach(Disk disk) {
+		this.disk = new VirtioDisk(this, disk);
 	}
 
 	void use(Rv32Native code) {
@@ -144,7 +150,7 @@ public final class Rv32 {
 
 	/** A machine booting a NOMMU Linux image with its device tree at the top of RAM. */
 	public static Rv32 linux(byte[] kernel, String commandLine, long bytes) {
-		byte[] dtb = DeviceTree.build(bytes, commandLine, false, 0, 0);
+		byte[] dtb = DeviceTree.build(bytes, commandLine, false, 0, 0, false);
 		Rv32 cpu = new Rv32(kernel, bytes, true);
 		int tree = (int) (bytes - dtb.length - 256) & ~15;
 		if (tree < kernel.length) throw new IllegalArgumentException("kernel does not fit in RAM");
@@ -173,11 +179,16 @@ public final class Rv32 {
 	}
 
 	public static Rv32 sv32(byte[] image, String commandLine, long bytes, byte[] initrd) {
+		return sv32(image, commandLine, bytes, initrd, false);
+	}
+
+	/** @param disk whether an SSD follows through {@link #attach} */
+	public static Rv32 sv32(byte[] image, String commandLine, long bytes, byte[] initrd, boolean disk) {
 		if (bytes < 4L << 20 || bytes > MAX_USED_BYTES) throw new IllegalArgumentException("invalid DRAM capacity");
 		int length = initrd == null ? 0 : initrd.length;
 		int start = ((int) bytes - 65536 - length) & ~4095;
 		if (start < image.length) throw new IllegalArgumentException("initrd does not fit in DRAM");
-		byte[] dtb = DeviceTree.build(bytes, commandLine, true, LINUX_BASE + start, length);
+		byte[] dtb = DeviceTree.build(bytes, commandLine, true, LINUX_BASE + start, length, disk);
 		Rv32 cpu = new Rv32(image, bytes, true, true);
 		if (length > 0) cpu.load(LINUX_BASE + start, initrd);
 		int tree = (int) (bytes - dtb.length - 256) & ~15;
@@ -261,6 +272,30 @@ public final class Rv32 {
 		return index;
 	}
 
+	boolean inRam(int address, int length) {
+		long offset = Integer.toUnsignedLong(address - base);
+		return length >= 0 && offset + length <= words * 4L;
+	}
+
+	/** Moves bytes between a buffer and RAM that {@link #inRam} accepted. */
+	void copy(int address, byte[] data, int length, boolean toRam) {
+		var buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+		int i = 0;
+		if ((address & 3) == 0) {
+			for (; i + 4 <= length; i += 4) {
+				if (toRam) setWord(address + i, buffer.getInt(i));
+				else buffer.putInt(i, word(address + i));
+			}
+		}
+		for (; i < length; i++) {
+			int at = address + i;
+			int shift = (at & 3) * 8;
+			int old = word(at & ~3);
+			if (toRam) setWord(at & ~3, old & ~(255 << shift) | (data[i] & 255) << shift);
+			else data[i] = (byte) (old >>> shift);
+		}
+	}
+
 	public void copyPixels(int address, int[] frame) {
 		for (int i = 0; i < frame.length; i++) frame[i] = word(address + i * 4) & 0xffffff;
 	}
@@ -271,7 +306,7 @@ public final class Rv32 {
 	}
 
 	private int header() {
-		return system ? HEADER + LINUX_HEADER + (supervisor ? 1 : 0) : HEADER;
+		return system ? HEADER + LINUX_HEADER + (supervisor ? 1 : 0) + (disk != null ? VirtioDisk.STATE : 0) : HEADER;
 	}
 
 	public void save(long[] state, int offset) {
@@ -289,6 +324,7 @@ public final class Rv32 {
 			state[at++] = mtimecmp;
 			state[at] = cycle;
 			if (supervisor) state[at + 1] = Integer.toUnsignedLong(satp);
+			if (disk != null) disk.save(state, at + 2);
 		}
 		int at = offset + header();
 		for (int number = 0; number < pageCount(); number++) {
@@ -344,6 +380,7 @@ public final class Rv32 {
 			mtimecmp = state[at++];
 			cycle = state[at];
 			if (supervisor) satp = (int) state[at + 1];
+			if (disk != null) disk.restore(state, at + 2);
 		}
 		int at = offset + header();
 		for (int n = 0; n < used; n++) {
@@ -401,11 +438,25 @@ public final class Rv32 {
 		int mask = supervisor ? 32 : 128;
 		if (mtimecmp != 0 && Long.compareUnsigned(mtime, mtimecmp) >= 0) mip |= mask;
 		else mip &= ~mask;
+		if (supervisor) mip = external() ? mip | 512 : mip & ~512;
+	}
+
+	boolean hasDisk() {
+		return disk != null;
+	}
+
+	boolean external() {
+		return disk != null && disk.external();
+	}
+
+	/** The cause of the interrupt that {@link #interrupting} found. */
+	int interruptCause() {
+		return !supervisor ? 0x80000007 : (mip & mie & 512) != 0 ? 0x80000009 : 0x80000005;
 	}
 
 	boolean interrupting() {
 		timer();
-		if (supervisor) return (mip & mie & 32) != 0 && (mode == 0 || (mstatus & 2) != 0);
+		if (supervisor) return (mip & mie & 544) != 0 && (mode == 0 || (mstatus & 2) != 0);
 		return (mip & mie & 0x80) != 0 && (mode < 3 || (mstatus & 8) != 0);
 	}
 
@@ -473,7 +524,17 @@ public final class Rv32 {
 		return address >= 0x10000000 && address < 0x12000000;
 	}
 
+	/** Registers of the disk and its interrupt controller. */
+	int diskRead(int address) {
+		return disk == null ? 0 : disk.read(address & ~3) >>> (address & 3) * 8;
+	}
+
+	void diskWrite(int address, int value) {
+		if (disk != null && (address & 3) == 0) disk.write(address, value);
+	}
+
 	int deviceRead(int address) {
+		if (VirtioDisk.at(address)) return diskRead(address);
 		return switch (address) {
 			case 0x10000000 -> input.isEmpty() ? 0 : input.poll() & 255;
 			case 0x10000005 -> (input.isEmpty() ? 0 : 1) | (output.size() < OUTPUT_BYTES ? 0x60 : 0);
@@ -486,6 +547,10 @@ public final class Rv32 {
 	}
 
 	void deviceWrite(int address, int value) {
+		if (VirtioDisk.at(address)) {
+			diskWrite(address, value);
+			return;
+		}
 		switch (address) {
 			case 0x10000000 -> {
 				if (output.size() < OUTPUT_BYTES * 2) output.write(value);

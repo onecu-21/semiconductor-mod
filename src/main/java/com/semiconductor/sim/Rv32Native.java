@@ -207,31 +207,72 @@ final class Rv32Native {
 		}
 	}
 
-	// The Cpu struct in rv32.c: three longs, 32 registers, then these ints and the serial buffers.
-	private static final int INTS = 24;
+	// The Cpu struct in rv32.c: four longs, 32 registers, then these ints and the serial buffers.
+	private static final int INTS = 32;
 	private static final int REST = INTS + 32 * 4;
-	private static final int BUFFERS = REST + 22 * 4;
+	private static final int BUFFERS = REST + 23 * 4;
 	private static final int INPUT_BYTES = 256;
 	private static final long SIZE = BUFFERS + INPUT_BYTES + Rv32.OUTPUT_BYTES * 2L;
+
+	private record Running(Rv32 cpu, Memory memory) {}
+	private static final ThreadLocal<Running> RUNNING = new ThreadLocal<>();
+
+	/** One stub for all CPUs: a stub bound to its CPU would keep it from being collected. */
+	private static final class DiskCall {
+		static final MemorySegment STUB;
+
+		static {
+			try {
+				var type = FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT);
+				var target = java.lang.invoke.MethodHandles.lookup().findStatic(DiskCall.class, "call", type.toMethodType());
+				STUB = Linker.nativeLinker().upcallStub(target, type, Arena.global());
+			} catch (ReflectiveOperationException e) {
+				throw new ExceptionInInitializerError(e);
+			}
+		}
+
+		/** The C loop waits here. An exception must not escape into it. */
+		private static int call(int address, int value, int store) {
+			try {
+				var now = RUNNING.get();
+				var s = now.memory.registers;
+				// Data from the disk may touch new pages of RAM.
+				now.cpu.used = s.get(JAVA_INT, REST + 16 * 4);
+				int result = 0;
+				if (store != 0) now.cpu.diskWrite(address, value);
+				else result = now.cpu.diskRead(address);
+				s.set(JAVA_INT, REST + 16 * 4, now.cpu.used);
+				s.set(JAVA_INT, REST + 22 * 4, now.cpu.external() ? 1 : 0);
+				return result;
+			} catch (Throwable failure) {
+				LOG.log(System.Logger.Level.ERROR, "SSD access failed", failure);
+				return 0;
+			}
+		}
+	}
 
 	int run(Rv32 cpu, Memory memory, int limit, long deadlineNanos) {
 		var s = memory.registers;
 		s.set(JAVA_LONG, 0, cpu.mtime);
 		s.set(JAVA_LONG, 8, cpu.mtimecmp);
 		s.set(JAVA_LONG, 16, cpu.cycle);
+		s.set(JAVA_LONG, 24, cpu.hasDisk() ? DiskCall.STUB.address() : 0);
 		MemorySegment.copy(cpu.x, 0, s, JAVA_INT, INTS, 32);
 		int inputs = 0;
 		for (byte b : cpu.input) s.set(JAVA_BYTE, BUFFERS + inputs++, b);
 		int outputs = cpu.output.size();
 		int[] rest = {cpu.pc, cpu.stop.ordinal(), cpu.base, (int) memory.ram.byteSize(), cpu.kind(),
 				cpu.mstatus, cpu.mie, cpu.mip, cpu.mtvec, cpu.mscratch, cpu.mepc, cpu.mcause, cpu.mtval,
-				cpu.mode, cpu.waiting ? 1 : 0, cpu.reservation, cpu.used, cpu.maxPages, inputs, 0, outputs, cpu.satp};
+				cpu.mode, cpu.waiting ? 1 : 0, cpu.reservation, cpu.used, cpu.maxPages, inputs, 0, outputs, cpu.satp, cpu.external() ? 1 : 0};
 		MemorySegment.copy(rest, 0, s, JAVA_INT, REST, rest.length);
 		int retired;
+		RUNNING.set(new Running(cpu, memory));
 		try {
 			retired = (int) run.invokeExact(s, memory.ram, memory.touched, limit, deadlineNanos - System.nanoTime());
 		} catch (Throwable failure) {
 			throw new IllegalStateException("Native RV32 failed", failure);
+		} finally {
+			RUNNING.remove();
 		}
 		cpu.mtime = s.get(JAVA_LONG, 0);
 		cpu.mtimecmp = s.get(JAVA_LONG, 8);

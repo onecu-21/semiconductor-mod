@@ -173,7 +173,7 @@ unzip -p examples/counter/counter.chip simulate.bc | llvm-dis -o -
 
 `chipc build examples/rv32`로 [예제 펌웨어](examples/rv32/README.md)를 패키징할 수 있습니다. PCB에서 바이너리를 직접 실행하며 키보드, 4비트 입출력, 256×256 화면을 지원합니다. 이 기능은 이 소스에서 빌드한 모드와 chipc가 필요합니다. 이 칩에서 [Doom을 돌리는 예제](examples/doom/README.md)도 있습니다. 그 폴더는 GPL-2.0-or-later입니다. [Linux를 부팅하는 칩](examples/linux/README.md)도 만들 수 있습니다. Linux PC에 GCC나 Clang이 있으면 JVM 옵션 `-Dsemiconductor.aot=true`로 이 칩들을 더 빠르게 실행할 수 있습니다.
 
-[외장 DRAM과 Sv32 CPU](examples/sv32/README.md)를 따로 제작해 PCB에서 연결할 수도 있습니다. 예제 펌웨어로 가상 메모리에 한 줄을 저장하고 다시 읽을 수 있습니다. [Sv32 Linux 부팅](examples/sv32-linux/README.md)도 지원합니다.
+[외장 DRAM과 Sv32 CPU](examples/sv32/README.md)를 따로 제작해 PCB에서 연결할 수도 있습니다. 예제 펌웨어로 가상 메모리에 한 줄을 저장하고 다시 읽을 수 있습니다. [Sv32 Linux 부팅](examples/sv32-linux/README.md)도 지원합니다. 최대 1GiB [SSD](examples/ssd/README.md)를 달면 전원을 꺼도 파일이 남습니다.
 
 ## ROM 칩
 

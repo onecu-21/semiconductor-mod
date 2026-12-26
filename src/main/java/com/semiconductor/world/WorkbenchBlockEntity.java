@@ -20,6 +20,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
@@ -30,12 +31,15 @@ import com.semiconductor.board.Drc;
 import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Payloads;
+import com.semiconductor.sim.Disk;
 import com.semiconductor.sim.SimException;
 
 public class WorkbenchBlockEntity extends BlockEntity {
 	private BoardDesign design = BoardDesign.EMPTY;
 	private boolean powered;
 	private long[] savedState;
+	/** What was on the SSDs when that state was saved. */
+	private long[] savedStamps;
 	private Simulation simulation;
 	/** Redstone level on each face, indexed by {@link Direction#get3DDataValue}. */
 	private final int[] signals = new int[BoardDesign.SIDES];
@@ -154,7 +158,14 @@ public class WorkbenchBlockEntity extends BlockEntity {
 
 	private Board link() {
 		ChipLibrary library = ChipLibrary.of(((ServerLevel) level).getServer());
-		return Board.link(design, library::get);
+		return Board.link(design, library::get, (spec, bytes) -> {
+			// The id comes with the item, so it must not name any other file.
+			if (!spec.disk().matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
+				throw new SimException("this SSD has no contents; fabricate it again");
+			}
+			return Disk.open(((ServerLevel) level).getServer().getWorldPath(LevelResource.ROOT)
+					.resolve("semiconductor").resolve("disks").resolve(spec.disk() + ".img"), bytes);
+		});
 	}
 
 	private void powerOn(ServerPlayer player) {
@@ -171,8 +182,12 @@ public class WorkbenchBlockEntity extends BlockEntity {
 	}
 
 	private void powerOff() {
+		if (simulation != null) {
+			simulation.board.close();
+		}
 		simulation = null;
 		savedState = null;
+		savedStamps = null;
 		powered = false;
 		emit(new int[BoardDesign.SIDES]);
 		setChanged();
@@ -185,7 +200,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		if (simulation == null) {
 			try {
 				simulation = new Simulation(link());
-				if (savedState != null) {
+				if (savedState != null && simulation.board.unchanged(savedStamps)) {
 					simulation.board.loadState(savedState);
 				}
 			} catch (SimException e) {
@@ -298,8 +313,13 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		output.store("board", BoardDesign.CODEC, design);
 		output.putBoolean("powered", powered);
 		long[] state = simulation != null ? simulation.state() : savedState;
+		// After the state, which waits for the running step.
+		long[] stamps = simulation != null ? simulation.board.stamps() : savedStamps;
 		if (powered && state != null) {
 			output.store("state", Codec.LONG_STREAM, LongStream.of(state));
+			if (stamps != null && stamps.length > 0) {
+				output.store("ssd", Codec.LONG_STREAM, LongStream.of(stamps));
+			}
 		}
 	}
 
@@ -309,7 +329,23 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		design = input.read("board", BoardDesign.CODEC).orElse(BoardDesign.EMPTY);
 		powered = input.getBooleanOr("powered", false);
 		savedState = input.read("state", Codec.LONG_STREAM).map(LongStream::toArray).orElse(null);
+		savedStamps = input.read("ssd", Codec.LONG_STREAM).map(LongStream::toArray).orElse(null);
+		if (simulation != null) {
+			simulation.board.close();
+		}
 		simulation = null;
+	}
+
+	/** The block may come back with its chunk, and its SSDs may be wanted elsewhere until then. */
+	@Override
+	public void setRemoved() {
+		super.setRemoved();
+		if (simulation != null && !simulation.board.disks().isEmpty()) {
+			savedState = simulation.state();
+			savedStamps = simulation.board.stamps();
+			simulation.board.close();
+			simulation = null;
+		}
 	}
 
 	/** Breaking the workbench keeps the board. */

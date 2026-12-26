@@ -3,13 +3,16 @@ package com.semiconductor.board;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import com.semiconductor.chip.ChipFile;
 import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.sim.Circuit;
+import com.semiconductor.sim.Disk;
 import com.semiconductor.sim.Netlist;
 import com.semiconductor.sim.Rv32;
 import com.semiconductor.sim.SimException;
@@ -20,7 +23,7 @@ import com.semiconductor.sim.SimException;
  * {@link #inputs} and {@link #outputs}.
  */
 public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<BoardDesign.Connector> outputs,
-		int cyclesPerTick, List<Cpu> processors) {
+		int cyclesPerTick, List<Cpu> processors, List<Disk> disks) implements AutoCloseable {
 
 	/** CPU pins exchange values with the linked logic at tick boundaries. */
 	public record Cpu(Rv32 core, Terminal console, int drive, int sense, List<Integer> displays) {
@@ -127,28 +130,89 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		circuit.settle();
 	}
 
-	/** A dedicated point-to-point link selects the CPU's physical memory. */
-	private static Map<Integer, Long> memoryLinks(BoardDesign design, Map<Integer, ChipFile> files) {
-		Map<Integer, Long> ram = new HashMap<>();
+	/** What a CPU finds on its memory bus. The SSD is null if there is none. */
+	private record Bus(long ram, ChipSpec disk) {}
+
+	/** A dedicated net joins one Sv32 CPU to its DRAM and, optionally, an SSD. */
+	private static Map<Integer, Bus> memoryLinks(BoardDesign design, Map<Integer, ChipFile> files) {
+		Map<Integer, Bus> buses = new HashMap<>();
+		int linked = 0;
 		for (var net : Drc.nets(design)) {
+			long ram = 0;
+			ChipSpec disk = null;
+			BoardDesign.PinRef cpu = null;
+			int memories = 0, others = 0;
 			for (var pin : net) {
-				ChipFile memory = files.get(pin.slot());
-				if (memory.dramBytes() == 0) continue;
-				if (net.size() != 2 || design.connectors().stream().anyMatch(c -> net.contains(c.pin())))
-					throw new SimException("DRAM needs a dedicated connection to one Sv32 CPU");
-				var other = net.get(0).equals(pin) ? net.get(1) : net.get(0);
-				var firmware = files.get(other.slot()).firmware();
-				if (firmware == null || !firmware.sv32() || !design.pin(other).orElseThrow().name().equals("dram"))
-					throw new SimException("connect DRAM to the dram pin of an Sv32 CPU");
-				ram.put(other.slot(), memory.dramBytes());
+				ChipFile file = files.get(pin.slot());
+				if (file.dramBytes() > 0) {
+					memories++;
+					ram = file.dramBytes();
+				} else if (file.diskBytes() > 0) {
+					memories++;
+					if (disk != null) throw new SimException("a CPU can use one SSD");
+					disk = design.chip(pin.slot()).orElseThrow();
+				} else {
+					others++;
+					cpu = pin;
+				}
 			}
+			if (memories == 0) continue;
+			if (ram == 0) throw new SimException("an SSD shares the wire between an Sv32 CPU and its DRAM");
+			if (others != 1 || design.connectors().stream().anyMatch(c -> net.contains(c.pin())))
+				throw new SimException("DRAM needs a dedicated connection to one Sv32 CPU");
+			var firmware = files.get(cpu.slot()).firmware();
+			if (firmware == null || !firmware.sv32() || !design.pin(cpu).orElseThrow().name().equals("dram"))
+				throw new SimException("connect DRAM to the dram pin of an Sv32 CPU");
+			buses.put(cpu.slot(), new Bus(ram, disk));
+			linked += memories;
 		}
-		if (ram.size() != files.values().stream().filter(f -> f.dramBytes() > 0).count())
-			throw new SimException("unconnected DRAM");
-		return ram;
+		if (linked != files.values().stream().filter(f -> f.dramBytes() > 0 || f.diskBytes() > 0).count())
+			throw new SimException("unconnected DRAM or SSD");
+		return buses;
 	}
 
 	public static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library) {
+		return link(design, library, (spec, bytes) -> {
+			throw new SimException("this board has nowhere to keep an SSD");
+		});
+	}
+
+	/** @param storage opens the contents of an SSD of the given size */
+	public static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library, BiFunction<ChipSpec, Long, Disk> storage) {
+		Map<Rv32, ChipSpec> wanted = new LinkedHashMap<>();
+		Board board = link(design, library, wanted);
+		// Last, so that no failure above leaves a file open.
+		try {
+			wanted.forEach((core, spec) -> {
+				Disk disk = storage.apply(spec, library.apply(spec).diskBytes());
+				board.disks.add(disk);
+				core.attach(disk);
+			});
+		} catch (RuntimeException e) {
+			board.close();
+			throw e;
+		}
+		return board;
+	}
+
+	/** Names what is on every SSD, to be kept with {@link #saveState}. */
+	public long[] stamps() {
+		return disks.stream().mapToLong(Disk::stamp).toArray();
+	}
+
+	/** Whether nothing was written to an SSD since these stamps. If something was, a saved RAM is out of date. */
+	public boolean unchanged(long[] stamps) {
+		if (disks.isEmpty()) return true;
+		return stamps != null && Arrays.equals(stamps, stamps()) && Arrays.stream(stamps).noneMatch(s -> s == 0);
+	}
+
+	/** Lets another board use the SSDs. */
+	@Override
+	public void close() {
+		disks.forEach(Disk::close);
+	}
+
+	private static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library, Map<Rv32, ChipSpec> wanted) {
 		List<Problem> problems = Drc.check(design);
 		for (Problem problem : problems) {
 			if (problem.error()) {
@@ -308,12 +372,14 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 			int base = processors.size() * 2;
 			Rv32 core;
 			if (firmware.sv32()) {
-				Long bytes = ram.get(placed.slot());
-				if (bytes == null) throw new SimException("Sv32 CPU needs a DRAM chip on its dram pin");
+				Bus bus = ram.get(placed.slot());
+				if (bus == null) throw new SimException("Sv32 CPU needs a DRAM chip on its dram pin");
+				long bytes = bus.ram();
 				if (firmware.program().length > bytes / 2) throw new SimException("DRAM must fit twice the supervisor image");
 				if (firmware.data() != null && firmware.program().length + (long) firmware.data().length + 65536 + 4095 > bytes)
 					throw new SimException("DRAM cannot fit the supervisor image and initrd");
-				core = Rv32.sv32(firmware.program(), firmware.commandLine(), bytes, firmware.data());
+				core = Rv32.sv32(firmware.program(), firmware.commandLine(), bytes, firmware.data(), bus.disk() != null);
+				if (bus.disk() != null) wanted.put(core, bus.disk());
 			} else if (firmware.console()) {
 				core = Rv32.linux(firmware.program(), firmware.commandLine(), firmware.ramBytes());
 			} else {
@@ -333,13 +399,13 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 						.flatMapToInt(p -> Arrays.stream(file.netlist().port(p.name()).bits())).toArray();
 				Circuit circuit = Circuit.packaged(file.netlist(), clockBits, file.bitcode(),
 						bindings(pins, inputs), bindings(pins, outputs));
-				return new Board(circuit, inputs, outputs, cycles, processors);
+				return new Board(circuit, inputs, outputs, cycles, processors, new ArrayList<>());
 			}
 		}
 		Netlist linked = new Netlist(ports, cells, init);
 		int[] clocks = {clock};
 		Circuit circuit = cells.isEmpty() ? Circuit.compile(linked, clocks) : Circuit.hybrid(linked, clocks);
-		return new Board(circuit, inputs, outputs, cycles, processors);
+		return new Board(circuit, inputs, outputs, cycles, processors, new ArrayList<>());
 	}
 
 	private static Circuit.Binding[] bindings(List<ChipSpec.Pin> pins, List<BoardDesign.Connector> connectors) {

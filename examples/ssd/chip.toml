@@ -1,0 +1,9 @@
+name = "SSD1G"
+process = "3nm"
+package = "DIP8"
+
+[ssd]
+size = 1024
+
+[pins]
+bus = 1

@@ -13,9 +13,10 @@ enum { OUTPUT_BYTES = 8192 };
 // Rv32Native.java writes and reads this struct by offset.
 typedef struct {
     u64 mtime, mtimecmp, cycle;
+    u32 (*disk)(u32 address, u32 value, u32 store); // into Java, or null
     u32 x[32], pc, stop, base, size, system;
     u32 mstatus, mie, mip, mtvec, mscratch, mepc, mcause, mtval, mode, waiting, reservation;
-    u32 used, pages, inputs, consumed, outputs, satp;
+    u32 used, pages, inputs, consumed, outputs, satp, external;
     uint8_t input[256], output[OUTPUT_BYTES * 2];
 } Cpu;
 static i64 now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ll + t.tv_nsec; }
@@ -23,10 +24,11 @@ enum { SUPERVISOR = 2 };
 static void timer(Cpu *c) {
     u32 mask = c->system == SUPERVISOR ? 32 : 128;
     if (c->mtimecmp && c->mtime >= c->mtimecmp) c->mip |= mask; else c->mip &= ~mask;
+    if (c->system == SUPERVISOR) c->mip = c->external ? c->mip | 512 : c->mip & ~512u;
 }
 static int interrupting(Cpu *c) {
     timer(c);
-    if (c->system == SUPERVISOR) return (c->mip & c->mie & 32) && (!c->mode || (c->mstatus & 2));
+    if (c->system == SUPERVISOR) return (c->mip & c->mie & 544) && (!c->mode || (c->mstatus & 2));
     return (c->mip & c->mie & 128) && (c->mode < 3 || (c->mstatus & 8));
 }
 static u32 trap(Cpu *c, u32 cause, u32 at, u32 value) {
@@ -61,7 +63,11 @@ static void wcsr(Cpu *c, u32 n, u32 v) {
     case 0x340: c->mscratch = v; break; case 0x341: c->mepc = v; break; case 0x342: c->mcause = v; break;
     case 0x343: c->mtval = v; break; case 0x344: c->mip = v; break; }
 }
+static u32 cause(Cpu *c) { return c->system != SUPERVISOR ? 0x80000007u : c->mip & c->mie & 512 ? 0x80000009u : 0x80000005u; }
+// VirtioDisk.at. Java handles these registers and moves the data.
+static int disk(u32 a) { return a - 0x10001000u < 0x1000 || a - 0x11200000u < 0x400000; }
 static u32 dread(Cpu *c, u32 a) {
+    if (disk(a)) return c->disk ? c->disk(a & ~3u, 0, 0) >> (a & 3) * 8 : 0;
     switch (a) {
     case 0x10000000: return c->consumed < c->inputs ? c->input[c->consumed++] : 0;
     case 0x10000005: return (c->consumed < c->inputs) | (c->outputs < OUTPUT_BYTES ? 0x60 : 0);
@@ -69,6 +75,7 @@ static u32 dread(Cpu *c, u32 a) {
     case 0x11004000: return c->mtimecmp; case 0x11004004: return c->mtimecmp >> 32; default: return 0; }
 }
 static void dwrite(Cpu *c, u32 a, u32 v) {
+    if (disk(a)) { if (c->disk && !(a & 3)) c->disk(a, v, 1); return; }
     switch (a) {
     case 0x10000000: if (c->outputs < OUTPUT_BYTES * 2) c->output[c->outputs++] = v; break;
     case 0x11004000: c->mtimecmp = (c->mtimecmp & ~0xffffffffull) | v; break;
@@ -265,7 +272,7 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
     while (retired < limit) {
         if (!(retired & 255)) {
             if (now() - deadline >= 0) { reason = RUNNING; break; }
-            if (system) { c->mtime++; if (interrupting(c)) ip = trap(c, system == SUPERVISOR ? 0x80000005u : 0x80000007u, ip, 0); }
+            if (system) { c->mtime++; if (interrupting(c)) ip = trap(c, cause(c), ip, 0); }
         }
         int paged = system == SUPERVISOR && (c->satp >> 31);
         u32 physical = paged ? sv32(c, ram, ip, 8) : ip;
@@ -338,7 +345,7 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
             if (!system && (ad & (w - 1))) { reason = MISALIGNED; goto stop; }
             if (o >= bytes || o + w > bytes) {
                 if (!system || (ad & (w - 1)) || ad < 0x10000000 || ad >= 0x12000000) { reason = STOREF; fault = va; goto stop; }
-                dwrite(c, ad, b); if (c->stop) limit = retired + 1;
+                dwrite(c, ad, b); if (c->stop || disk(ad)) limit = retired + 1;
             } else {
                 if (!touch(c, touched, o >> 16) || (system && !touch(c, touched, (o + w - 1) >> 16))) { reason = STOREF; fault = va; goto stop; }
                 switch (f) { case 0: ram[o] = b; break; case 1: memcpy(ram + o, &b, 2); break; default: memcpy(ram + o, &b, 4); }
@@ -417,8 +424,8 @@ stop:
 #endif
     if (retired < limit && reason) {
         if (system) {
-            static const u32 cause[] = {0, 0, 3, 2, 1, 5, 7, 0};
-            ip = trap(c, exception ? exception : reason == ECALL ? 8 + c->mode : cause[reason], ip, fault);
+            static const u32 causes[] = {0, 0, 3, 2, 1, 5, 7, 0};
+            ip = trap(c, exception ? exception : reason == ECALL ? 8 + c->mode : causes[reason], ip, fault);
             retired++; // so that a trap loop reaches the limit
         } else c->stop = reason;
     }

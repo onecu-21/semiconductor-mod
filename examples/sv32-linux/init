@@ -3,6 +3,19 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
+# Unsaved files reach the SSD within about a second.
+echo 100 > /proc/sys/vm/dirty_expire_centisecs
+echo 100 > /proc/sys/vm/dirty_writeback_centisecs
+mkdir -p /mnt
+if [ -b /dev/vda ]; then
+    # Format only if the 1024 bytes of the superblock were read and are all zero.
+    if [ "$(dd if=/dev/vda bs=1024 skip=1 count=1 2>/dev/null | tr '\000' z | tr -dc z | wc -c)" -eq 1024 ] &&
+       [ "$(dd if=/dev/vda bs=1024 skip=1 count=1 2>/dev/null | tr -d '\000' | wc -c)" -eq 0 ]; then
+        echo "Formatting the SSD..."
+        mke2fs /dev/vda >/dev/null
+    fi
+    mount -t ext4 /dev/vda /mnt && echo "SSD mounted on /mnt"
+fi
 export TERM=linux
 export PS1='sv32 # '
 while true; do

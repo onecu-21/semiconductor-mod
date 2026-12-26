@@ -122,6 +122,7 @@ tasks.register('aotTest', Test) {
 		includeTestsMatching 'com.semiconductor.Rv32NativeTest'
 		includeTestsMatching 'com.semiconductor.Rv32Test'
 		includeTestsMatching 'com.semiconductor.LinuxTest'
+		includeTestsMatching 'com.semiconductor.SsdTest'
 	}
 	systemProperty 'semiconductor.aot', 'true'
 	jvmArgs '--enable-native-access=ALL-UNNAMED'

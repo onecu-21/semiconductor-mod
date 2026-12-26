@@ -51,7 +51,7 @@ final class Rv32Loop implements Rv32.Loop {
 				}
 				if (system) {
 					cpu.mtime++;
-					if (cpu.interrupting()) ip = cpu.trap(cpu.supervisor ? 0x80000005 : 0x80000007, ip, 0);
+					if (cpu.interrupting()) ip = cpu.trap(cpu.interruptCause(), ip, 0);
 				}
 			}
 			boolean paged = cpu.supervisor && cpu.satp < 0;
@@ -166,7 +166,8 @@ final class Rv32Loop implements Rv32.Loop {
 						}
 						if (store) {
 							cpu.deviceWrite(addr, b);
-							if (cpu.stop != Rv32.Stop.RUNNING) limit = retired + 1;
+							// The disk may have interrupted, or used up the time.
+							if (cpu.stop != Rv32.Stop.RUNNING || VirtioDisk.at(addr)) limit = retired + 1;
 							rd = 0;
 							value = 0;
 							break;

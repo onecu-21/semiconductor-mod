@@ -7,7 +7,7 @@ for dir in verilog/*/; do
     ../../tool/target/release/chipc build "$dir" -o "resources/chips/$name.chip"
 done
 ../../tool/target/release/chipc build ../../examples/rv32 -o resources/chips/rv32.chip
-for part in dram sv32; do
+for part in dram ssd sv32; do
     ../../tool/target/release/chipc build "../../examples/$part" -o "resources/chips/$part.chip"
 done
 # Optional LLVM fixture requires ./gradlew chipcLlvm and matching LLVM/Clang.

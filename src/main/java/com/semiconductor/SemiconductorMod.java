@@ -1,12 +1,14 @@
 package com.semiconductor;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 
 import net.minecraft.resources.Identifier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.semiconductor.sim.Disk;
 import com.semiconductor.net.Network;
 import com.semiconductor.world.Content;
 
@@ -16,6 +18,7 @@ public class SemiconductorMod implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> Disk.closeAll());
 		Content.register();
 		Network.register();
 	}

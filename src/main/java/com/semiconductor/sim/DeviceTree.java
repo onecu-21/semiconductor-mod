@@ -18,15 +18,15 @@ final class DeviceTree {
 	private DeviceTree() {
 	}
 
-	static byte[] build(long ramBytes, String commandLine, boolean sv32, int initrd, int length) {
+	static byte[] build(long ramBytes, String commandLine, boolean sv32, int initrd, int length, boolean disk) {
 		try {
-			return new DeviceTree().machine(ramBytes, commandLine, sv32, initrd, length);
+			return new DeviceTree().machine(ramBytes, commandLine, sv32, initrd, length, disk);
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
 	}
 
-	private byte[] machine(long ramBytes, String commandLine, boolean sv32, int initrd, int length) throws IOException {
+	private byte[] machine(long ramBytes, String commandLine, boolean sv32, int initrd, int length, boolean disk) throws IOException {
 		begin("");
 		cells("#address-cells", 1);
 		cells("#size-cells", 1);
@@ -73,6 +73,25 @@ final class DeviceTree {
 		cells("reg", 0x10000000, 0x100);
 		cells("clock-frequency", 1_843_200);
 		end();
+		if (disk) {
+			begin("interrupt-controller@11200000");
+			text("compatible", "sifive,plic-1.0.0");
+			cells("reg", VirtioDisk.PLIC, VirtioDisk.PLIC_BYTES);
+			cells("#address-cells", 0);
+			cells("#interrupt-cells", 1);
+			property("interrupt-controller", new byte[0]);
+			// The supervisor's external interrupt.
+			cells("interrupts-extended", 1, 9);
+			cells("riscv,ndev", 1);
+			cells("phandle", 3);
+			end();
+			begin("virtio@10001000");
+			text("compatible", "virtio,mmio");
+			cells("reg", VirtioDisk.BASE, 0x1000);
+			cells("interrupt-parent", 3);
+			cells("interrupts", 1);
+			end();
+		}
 		begin("clint@11000000");
 		text("compatible", "sifive,clint0", "riscv,clint0");
 		cells("reg", 0x11000000, 0x10000);

@@ -7,10 +7,19 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 /**
  * What a chip item carries. The netlist itself stays on the server, stored
- * under {@code hash}.
+ * under {@code hash}. An SSD also has an id in {@code disk}, which names its contents.
  */
 public record ChipSpec(String hash, String name, String process, String chipPackage, List<Pin> pins,
-		int cells, int area, int cyclesPerTick, int cost) {
+		int cells, int area, int cyclesPerTick, int cost, String disk) {
+
+	public ChipSpec(String hash, String name, String process, String chipPackage, List<Pin> pins,
+			int cells, int area, int cyclesPerTick, int cost) {
+		this(hash, name, process, chipPackage, pins, cells, area, cyclesPerTick, cost, "");
+	}
+
+	public ChipSpec withDisk(String id) {
+		return new ChipSpec(hash, name, process, chipPackage, pins, cells, area, cyclesPerTick, cost, id);
+	}
 
 	public record Pin(String name, boolean input, int width, boolean clock) {
 		public static final Codec<Pin> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -30,6 +39,7 @@ public record ChipSpec(String hash, String name, String process, String chipPack
 			Codec.INT.fieldOf("cells").forGetter(ChipSpec::cells),
 			Codec.INT.fieldOf("area").forGetter(ChipSpec::area),
 			Codec.INT.fieldOf("cycles_per_tick").forGetter(ChipSpec::cyclesPerTick),
-			Codec.INT.fieldOf("cost").forGetter(ChipSpec::cost)
+			Codec.INT.fieldOf("cost").forGetter(ChipSpec::cost),
+			Codec.STRING.optionalFieldOf("disk", "").forGetter(ChipSpec::disk)
 	).apply(i, ChipSpec::new));
 }

@@ -155,6 +155,55 @@ public class ServerTests {
 				.thenSucceed();
 	}
 
+	@GameTest(maxTicks = 200)
+	public void ssdBelongsToOneRunningBoard(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "sv32");
+		for (int slot = 1; slot <= 2; slot++) {
+			Network.issue(player, chip(slot == 1 ? "dram" : "ssd"));
+			bench.act(player, BoardAction.PLACE, find(player, Content.CHIP_ITEM), slot, 0, 0);
+			player.getInventory().clearContent();
+			bench.act(player, BoardAction.WIRE, pin(bench, "dram"), slot << 8, 0, 0);
+		}
+		Network.issue(player, chip("ssd"));
+		ChipSpec other = player.getInventory().getItem(find(player, Content.CHIP_ITEM)).get(Content.CHIP);
+		String id = bench.design().chip(2).orElseThrow().disk();
+		helper.assertTrue(!id.isEmpty() && !id.equals(other.disk()), "SSDs share their contents");
+		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(bench.powered(), "board with an SSD did not start");
+		// A creative copy of the board has the same SSD.
+		BlockPos second = BENCH.above(2);
+		helper.setBlock(second, Content.PCB_WORKBENCH);
+		WorkbenchBlockEntity copy = helper.getBlockEntity(second, WorkbenchBlockEntity.class);
+		copy.install(player, com.semiconductor.world.BoardItem.of(bench.design()));
+		copy.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(!copy.powered(), "two boards opened one SSD");
+		// An id that is not one must not become a path.
+		BlockPos third = BENCH.above(4);
+		helper.setBlock(third, Content.PCB_WORKBENCH);
+		WorkbenchBlockEntity forged = helper.getBlockEntity(third, WorkbenchBlockEntity.class);
+		var parts = bench.design();
+		forged.install(player, com.semiconductor.world.BoardItem.of(new BoardDesign(parts.chips().stream()
+				.map(c -> c.slot() == 2 ? new BoardDesign.Placed(2, c.spec().withDisk("../../level")) : c).toList(), parts.wires(), parts.connectors())));
+		forged.act(player, BoardAction.POWER, 1, 0, 0, 0);
+		helper.assertTrue(!forged.powered(), "a forged SSD id was accepted");
+		helper.startSequence()
+				.thenIdle(10)
+				.thenExecute(() -> {
+					// As when the chunk unloads: the state stays with the block, the file is free again.
+					bench.setRemoved();
+					var tag = bench.saveWithFullMetadata(helper.getLevel().registryAccess());
+					helper.assertTrue(tag.getLongArray("state").isPresent() && tag.getLongArray("ssd").isPresent(), "state lost: " + tag.keySet());
+					copy.act(player, BoardAction.POWER, 1, 0, 0, 0);
+					helper.assertTrue(copy.powered(), "the SSD was not released");
+					helper.setBlock(second, Blocks.AIR);
+					bench.clearRemoved();
+				})
+				.thenIdle(5)
+				.thenExecute(() -> helper.assertTrue(bench.powered(), "the board did not come back"))
+				.thenSucceed();
+	}
+
 	/** Runs a board twice, so it gets more than the default 20 ticks. */
 	@GameTest(maxTicks = 100)
 	public void rv32FirmwareDrivesDisplayAndRedstone(GameTestHelper helper) {
