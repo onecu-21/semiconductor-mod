@@ -110,6 +110,35 @@ remove all its wires. A broken case keeps the board, so it can be carried around
 it has to be wired up and switched on again. Craft it from seven iron ingots around
 a copper ingot, with a stone button below the copper.
 
+## Internet
+
+Add a [network chip](examples/nic/README.md) to an [Sv32 Linux](examples/sv32-linux/README.md) computer and
+connect its `bus` pin to the `dram` wire. Every computer in the world with one can reach the others, with no
+cable between them.
+
+| | Address | Reaches |
+| --- | --- | --- |
+| IPv4 | `10.0.0.3` | computers in the world |
+| IPv5 | IPv4 and one more byte: `1.1.1.1.1` | the real internet if that byte is 1, the world if it is 0 |
+| IPv6 | `fd05::3` | computers in the world |
+| IPv7 | IPv6 and one more byte: `2606:4700:4700::1111.1` | as IPv5 |
+
+`http://` is the web in the world, `ehttp://` and `ehttps://` are the real one:
+
+```sh
+addr                          # the addresses of this computer
+curl http://pc3/              # its neighbour, by name
+web ehttp://example.com/      # a real page, as text
+ping 1.1.1.1.1
+```
+
+Each computer serves the files in `/www`.
+
+The real internet is reached from the machine that runs the game. It is on in singleplayer and off on a
+dedicated server, where `-Dsemiconductor.internet=true` turns it on for every player, using the server's
+connection. `-Dsemiconductor.internet=false` turns it off anywhere. Private addresses, such as those of
+your home network, are always refused.
+
 ## Display and RGB lamp
 
 **Display** (32×32 pixels, 24-bit color). Put it against a face of the workbench
@@ -204,7 +233,7 @@ With the JVM options above, a single unwired chip can use the verified module if
 
 Run `chipc build examples/rv32` with version 0.10.0 or later of the tool and mod. The [example](examples/rv32) runs a bare-metal RV32IM binary on the PCB with 4-bit GPIO, a 64-bit keyboard input and a 256×256 framebuffer. Wire `screen` directly to a 41-bit display connector. The [Doom example](examples/doom/README.md) builds on it; its instructions are in Korean and that directory is GPL-2.0-or-later. A [Linux chip](examples/linux/README.md) boots a NOMMU kernel to a shell (also in Korean). On Linux with GCC or Clang installed, the JVM option `-Dsemiconductor.aot=true` runs these chips faster.
 
-Build a separate [Sv32 CPU and DRAM](examples/sv32/README.md) and connect their `dram` pins on the PCB. The example firmware stores a line of keyboard input in a virtual page and reads it back. The [Sv32 Linux example](examples/sv32-linux/README.md) boots BusyBox on the same DRAM. Add an [SSD](examples/ssd/README.md) of up to 1 GiB to keep files when the power is off.
+Build a separate [Sv32 CPU and DRAM](examples/sv32/README.md) and connect their `dram` pins on the PCB. The example firmware stores a line of keyboard input in a virtual page and reads it back. The [Sv32 Linux example](examples/sv32-linux/README.md) boots BusyBox on the same DRAM. Add an [SSD](examples/ssd/README.md) of up to 1 GiB to keep files when the power is off, and a [network chip](#internet) to put it online.
 
 ## ROM chips
 

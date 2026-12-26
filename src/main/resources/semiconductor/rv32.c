@@ -13,7 +13,7 @@ enum { OUTPUT_BYTES = 8192 };
 // Rv32Native.java writes and reads this struct by offset.
 typedef struct {
     u64 mtime, mtimecmp, cycle;
-    u32 (*disk)(u32 address, u32 value, u32 store); // into Java, or null
+    u32 (*device)(u32 address, u32 value, u32 store); // into Java, or null
     u32 x[32], pc, stop, base, size, system;
     u32 mstatus, mie, mip, mtvec, mscratch, mepc, mcause, mtval, mode, waiting, reservation;
     u32 used, pages, inputs, consumed, outputs, satp, external;
@@ -64,10 +64,10 @@ static void wcsr(Cpu *c, u32 n, u32 v) {
     case 0x343: c->mtval = v; break; case 0x344: c->mip = v; break; }
 }
 static u32 cause(Cpu *c) { return c->system != SUPERVISOR ? 0x80000007u : c->mip & c->mie & 512 ? 0x80000009u : 0x80000005u; }
-// VirtioDisk.at. Java handles these registers and moves the data.
-static int disk(u32 a) { return a - 0x10001000u < 0x1000 || a - 0x11200000u < 0x400000; }
+// Devices.at. Java handles these registers and moves the data.
+static int device(u32 a) { return a - 0x10001000u < 0x2000 || a - 0x11200000u < 0x400000; }
 static u32 dread(Cpu *c, u32 a) {
-    if (disk(a)) return c->disk ? c->disk(a & ~3u, 0, 0) >> (a & 3) * 8 : 0;
+    if (device(a)) return c->device ? c->device(a & ~3u, 0, 0) >> (a & 3) * 8 : 0;
     switch (a) {
     case 0x10000000: return c->consumed < c->inputs ? c->input[c->consumed++] : 0;
     case 0x10000005: return (c->consumed < c->inputs) | (c->outputs < OUTPUT_BYTES ? 0x60 : 0);
@@ -75,7 +75,7 @@ static u32 dread(Cpu *c, u32 a) {
     case 0x11004000: return c->mtimecmp; case 0x11004004: return c->mtimecmp >> 32; default: return 0; }
 }
 static void dwrite(Cpu *c, u32 a, u32 v) {
-    if (disk(a)) { if (c->disk && !(a & 3)) c->disk(a, v, 1); return; }
+    if (device(a)) { if (c->device && !(a & 3)) c->device(a, v, 1); return; }
     switch (a) {
     case 0x10000000: if (c->outputs < OUTPUT_BYTES * 2) c->output[c->outputs++] = v; break;
     case 0x11004000: c->mtimecmp = (c->mtimecmp & ~0xffffffffull) | v; break;
@@ -345,7 +345,7 @@ static inline __attribute__((always_inline)) i32 loop(Cpu *c, uint8_t *ram, uint
             if (!system && (ad & (w - 1))) { reason = MISALIGNED; goto stop; }
             if (o >= bytes || o + w > bytes) {
                 if (!system || (ad & (w - 1)) || ad < 0x10000000 || ad >= 0x12000000) { reason = STOREF; fault = va; goto stop; }
-                dwrite(c, ad, b); if (c->stop || disk(ad)) limit = retired + 1;
+                dwrite(c, ad, b); if (c->stop || device(ad)) limit = retired + 1;
             } else {
                 if (!touch(c, touched, o >> 16) || (system && !touch(c, touched, (o + w - 1) >> 16))) { reason = STOREF; fault = va; goto stop; }
                 switch (f) { case 0: ram[o] = b; break; case 1: memcpy(ram + o, &b, 2); break; default: memcpy(ram + o, &b, 4); }

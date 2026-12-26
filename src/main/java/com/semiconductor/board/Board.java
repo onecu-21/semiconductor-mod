@@ -14,6 +14,7 @@ import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.sim.Circuit;
 import com.semiconductor.sim.Disk;
 import com.semiconductor.sim.Netlist;
+import com.semiconductor.sim.Nic;
 import com.semiconductor.sim.Rv32;
 import com.semiconductor.sim.SimException;
 
@@ -23,7 +24,7 @@ import com.semiconductor.sim.SimException;
  * {@link #inputs} and {@link #outputs}.
  */
 public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<BoardDesign.Connector> outputs,
-		int cyclesPerTick, List<Cpu> processors, List<Disk> disks) implements AutoCloseable {
+		int cyclesPerTick, List<Cpu> processors, List<Disk> disks, List<Nic> nics) implements AutoCloseable {
 
 	/** CPU pins exchange values with the linked logic at tick boundaries. */
 	public record Cpu(Rv32 core, Terminal console, int drive, int sense, List<Integer> displays) {
@@ -130,16 +131,16 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		circuit.settle();
 	}
 
-	/** What a CPU finds on its memory bus. The SSD is null if there is none. */
-	private record Bus(long ram, ChipSpec disk) {}
+	/** What a CPU finds on its memory bus. Null for what is not there. */
+	private record Bus(long ram, ChipSpec disk, ChipSpec nic) {}
 
-	/** A dedicated net joins one Sv32 CPU to its DRAM and, optionally, an SSD. */
+	/** A dedicated net joins one Sv32 CPU to its DRAM and, optionally, an SSD and a network chip. */
 	private static Map<Integer, Bus> memoryLinks(BoardDesign design, Map<Integer, ChipFile> files) {
 		Map<Integer, Bus> buses = new HashMap<>();
 		int linked = 0;
 		for (var net : Drc.nets(design)) {
 			long ram = 0;
-			ChipSpec disk = null;
+			ChipSpec disk = null, nic = null;
 			BoardDesign.PinRef cpu = null;
 			int memories = 0, others = 0;
 			for (var pin : net) {
@@ -151,23 +152,27 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 					memories++;
 					if (disk != null) throw new SimException("a CPU can use one SSD");
 					disk = design.chip(pin.slot()).orElseThrow();
+				} else if (file.nic()) {
+					memories++;
+					if (nic != null) throw new SimException("a CPU can use one network chip");
+					nic = design.chip(pin.slot()).orElseThrow();
 				} else {
 					others++;
 					cpu = pin;
 				}
 			}
 			if (memories == 0) continue;
-			if (ram == 0) throw new SimException("an SSD shares the wire between an Sv32 CPU and its DRAM");
+			if (ram == 0) throw new SimException("an SSD or network chip shares the wire between an Sv32 CPU and its DRAM");
 			if (others != 1 || design.connectors().stream().anyMatch(c -> net.contains(c.pin())))
 				throw new SimException("DRAM needs a dedicated connection to one Sv32 CPU");
 			var firmware = files.get(cpu.slot()).firmware();
 			if (firmware == null || !firmware.sv32() || !design.pin(cpu).orElseThrow().name().equals("dram"))
 				throw new SimException("connect DRAM to the dram pin of an Sv32 CPU");
-			buses.put(cpu.slot(), new Bus(ram, disk));
+			buses.put(cpu.slot(), new Bus(ram, disk, nic));
 			linked += memories;
 		}
-		if (linked != files.values().stream().filter(f -> f.dramBytes() > 0 || f.diskBytes() > 0).count())
-			throw new SimException("unconnected DRAM or SSD");
+		if (linked != files.values().stream().filter(f -> f.dramBytes() > 0 || f.diskBytes() > 0 || f.nic()).count())
+			throw new SimException("unconnected DRAM, SSD or network chip");
 		return buses;
 	}
 
@@ -177,16 +182,33 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		});
 	}
 
-	/** @param storage opens the contents of an SSD of the given size */
 	public static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library, BiFunction<ChipSpec, Long, Disk> storage) {
-		Map<Rv32, ChipSpec> wanted = new LinkedHashMap<>();
+		return link(design, library, storage, spec -> {
+			throw new SimException("there is no network here");
+		});
+	}
+
+	/**
+	 * @param storage opens the contents of an SSD of the given size
+	 * @param network connects a network chip
+	 */
+	public static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library, BiFunction<ChipSpec, Long, Disk> storage,
+			Function<ChipSpec, Nic> network) {
+		Map<Rv32, Bus> wanted = new LinkedHashMap<>();
 		Board board = link(design, library, wanted);
 		// Last, so that no failure above leaves a file open.
 		try {
-			wanted.forEach((core, spec) -> {
-				Disk disk = storage.apply(spec, library.apply(spec).diskBytes());
-				board.disks.add(disk);
-				core.attach(disk);
+			wanted.forEach((core, bus) -> {
+				if (bus.disk != null) {
+					Disk disk = storage.apply(bus.disk, library.apply(bus.disk).diskBytes());
+					board.disks.add(disk);
+					core.attach(disk);
+				}
+				if (bus.nic != null) {
+					Nic nic = network.apply(bus.nic);
+					board.nics.add(nic);
+					core.attach(nic);
+				}
 			});
 		} catch (RuntimeException e) {
 			board.close();
@@ -206,13 +228,14 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 		return stamps != null && Arrays.equals(stamps, stamps()) && Arrays.stream(stamps).noneMatch(s -> s == 0);
 	}
 
-	/** Lets another board use the SSDs. */
+	/** Lets another board use the SSDs and network chips. */
 	@Override
 	public void close() {
+		nics.forEach(Nic::close);
 		disks.forEach(Disk::close);
 	}
 
-	private static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library, Map<Rv32, ChipSpec> wanted) {
+	private static Board link(BoardDesign design, Function<ChipSpec, ChipFile> library, Map<Rv32, Bus> wanted) {
 		List<Problem> problems = Drc.check(design);
 		for (Problem problem : problems) {
 			if (problem.error()) {
@@ -378,8 +401,8 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 				if (firmware.program().length > bytes / 2) throw new SimException("DRAM must fit twice the supervisor image");
 				if (firmware.data() != null && firmware.program().length + (long) firmware.data().length + 65536 + 4095 > bytes)
 					throw new SimException("DRAM cannot fit the supervisor image and initrd");
-				core = Rv32.sv32(firmware.program(), firmware.commandLine(), bytes, firmware.data(), bus.disk() != null);
-				if (bus.disk() != null) wanted.put(core, bus.disk());
+				core = Rv32.sv32(firmware.program(), firmware.commandLine(), bytes, firmware.data(), bus.disk() != null, bus.nic() != null);
+				wanted.put(core, bus);
 			} else if (firmware.console()) {
 				core = Rv32.linux(firmware.program(), firmware.commandLine(), firmware.ramBytes());
 			} else {
@@ -399,13 +422,13 @@ public record Board(Circuit circuit, List<BoardDesign.Connector> inputs, List<Bo
 						.flatMapToInt(p -> Arrays.stream(file.netlist().port(p.name()).bits())).toArray();
 				Circuit circuit = Circuit.packaged(file.netlist(), clockBits, file.bitcode(),
 						bindings(pins, inputs), bindings(pins, outputs));
-				return new Board(circuit, inputs, outputs, cycles, processors, new ArrayList<>());
+				return new Board(circuit, inputs, outputs, cycles, processors, new ArrayList<>(), new ArrayList<>());
 			}
 		}
 		Netlist linked = new Netlist(ports, cells, init);
 		int[] clocks = {clock};
 		Circuit circuit = cells.isEmpty() ? Circuit.compile(linked, clocks) : Circuit.hybrid(linked, clocks);
-		return new Board(circuit, inputs, outputs, cycles, processors, new ArrayList<>());
+		return new Board(circuit, inputs, outputs, cycles, processors, new ArrayList<>(), new ArrayList<>());
 	}
 
 	private static Circuit.Binding[] bindings(List<ChipSpec.Pin> pins, List<BoardDesign.Connector> connectors) {

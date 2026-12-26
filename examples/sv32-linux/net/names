@@ -1,0 +1,10 @@
+# Used by the other commands. Programs only know IPv4, so other addresses become names for the router.
+name() {
+    case $1 in
+        *:*.*) echo "$(echo "$1" | tr : -).v7" ;;
+        *:*:*) echo "$(echo "$1" | tr : -).v6" ;;
+        *[!0-9.]*) echo "$1" ;;
+        *.*.*.*.*) echo "$1.v5" ;;
+        *) echo "$1" ;;
+    esac
+}

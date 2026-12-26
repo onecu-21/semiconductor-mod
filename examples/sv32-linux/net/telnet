@@ -1,0 +1,8 @@
+#!/bin/sh
+# Like busybox telnet, but takes addresses of every version.
+. /net/names
+for word; do
+    shift
+    set -- "$@" "$(name "$word")"
+done
+exec busybox telnet "$@"

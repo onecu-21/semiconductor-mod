@@ -1,0 +1,22 @@
+#!/bin/sh
+# Shows the text of a web page: web http://pc2/ or web ehttp://example.com/
+case $1 in
+    '') echo "usage: web http://pc2/ | web ehttp://example.com/" >&2; exit 1 ;;
+    *://*) url=$1 ;;
+    *) url=http://$1 ;;
+esac
+curl -sSL "$url" | awk 'BEGIN { RS = "<" }
+{
+    end = index($0, ">")
+    tag = tolower(substr($0, 1, end - 1))
+    text = NR == 1 ? $0 : substr($0, end + 1)
+    if (tag ~ /^(script|style)/) hide = 1
+    if (tag ~ /^\/(script|style)/) hide = 0
+    if (hide) next
+    if (tag ~ /^(br|p|div|h[1-6]|li |li$|tr|title|\/title|\/h[1-6]|\/p|\/ul)/) printf "\n"
+    if (tag ~ /^li( |$)/) printf "* "
+    gsub(/[ \t\r\n]+/, " ", text)
+    gsub(/&lt;/, "<", text); gsub(/&gt;/, ">", text); gsub(/&quot;/, "\"", text); gsub(/&nbsp;/, " ", text); gsub(/&amp;/, "\\&", text)
+    printf "%s", text
+}
+END { printf "\n" }' | sed 's/^ *//; s/ *$//' | grep -v '^$' | more

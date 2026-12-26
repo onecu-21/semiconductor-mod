@@ -31,6 +31,7 @@ import com.semiconductor.board.Board;
 import com.semiconductor.board.BoardDesign;
 import com.semiconductor.board.Drc;
 import com.semiconductor.chip.ChipSpec;
+import com.semiconductor.internet.Internet;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Payloads;
 import com.semiconductor.sim.Disk;
@@ -190,7 +191,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			}
 			return Disk.open(((ServerLevel) level).getServer().getWorldPath(LevelResource.ROOT)
 					.resolve("semiconductor").resolve("disks").resolve(spec.disk() + ".img"), bytes);
-		});
+		}, spec -> Internet.of(((ServerLevel) level).getServer()).connect(spec.disk()));
 	}
 
 	protected void powerOn(ServerPlayer player) {
@@ -370,7 +371,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 	@Override
 	public void setRemoved() {
 		super.setRemoved();
-		if (simulation != null && !simulation.board.disks().isEmpty()) {
+		if (simulation != null && (!simulation.board.disks().isEmpty() || !simulation.board.nics().isEmpty())) {
 			savedState = simulation.state();
 			savedStamps = simulation.board.stamps();
 			simulation.board.close();

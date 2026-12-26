@@ -19,7 +19,7 @@ chipc build examples/dram
 chipc build examples/sv32-linux
 ```
 
-`initrd.py`는 BusyBox, 동적 로더, 필요한 공유 라이브러리를 남기고 시작 스크립트를 이 폴더의 `init`으로 교체한다. `[sv32].initrd`를 지정하면 CPU가 물리 DRAM 상단의 디바이스 트리 아래에 이미지를 올린다. 이 구성은 단일 코어 S 모드에서 시작하고 SBI 기본 정보, 타이머 및 초기 콘솔 호출을 처리한다.
+`initrd.py`는 BusyBox, 동적 로더, 필요한 공유 라이브러리를 남기고 시작 스크립트를 이 폴더의 `init`으로 교체하고 `net/`을 추가한다. 예전에 만든 `initrd.cpio`를 입력으로 주어도 된다. `[sv32].initrd`를 지정하면 CPU가 물리 DRAM 상단의 디바이스 트리 아래에 이미지를 올린다. 이 구성은 단일 코어 S 모드에서 시작하고 SBI 기본 정보, 타이머 및 초기 콘솔 호출을 처리한다.
 
 ## 확인
 
@@ -31,7 +31,9 @@ cat /proc/cpuinfo
 free
 ```
 
-커널 버전은 `6.1.196`, ISA는 `rv32ima`, MMU는 `sv32`다. 셸은 `/dev/ttyS0`에서 실행한다. 루트 파일 시스템은 RAM에 있으므로 전원을 끄면 변경 사항이 사라진다. [SSD](../ssd/README.md)를 연결하면 `/mnt`에 둔 파일은 남는다.
+커널 버전은 `6.1.196`, ISA는 `rv32ima`, MMU는 `sv32`다. 셸은 `/dev/ttyS0`에서 실행한다. 루트 파일 시스템은 RAM에 있으므로 전원을 끄면 변경 사항이 사라진다. [SSD](../ssd/README.md)를 연결하면 `/mnt`에 둔 파일은 남는다. [네트워크 칩](../nic/README.md)을 연결하면 부팅할 때 주소가 정해지고 웹서버가 켜진다.
+
+`net/`의 명령은 이미지의 `/net`에 들어간다. `serve`와 `curl`은 `serve.c`와 `curl.c`에서 만든 실행 파일이며, 고쳤으면 `./build.sh`로 다시 빌드한다(clang, lld 필요).
 
 칩을 빌드한 뒤 다음 명령으로 PCB의 키보드 입력과 화면 출력을 자동 검증할 수 있다.
 

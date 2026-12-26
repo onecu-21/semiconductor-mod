@@ -89,7 +89,7 @@ public final class Rv32 {
 	/** RAM outside the heap once native code runs this CPU, and that code. */
 	private Rv32Native.Memory memory;
 	private Rv32Native code;
-	private VirtioDisk disk;
+	private Devices devices;
 	private boolean accelerated;
 
 	/** Switches to native code when it is enabled and ready. Until then, and without a compiler, Java runs. */
@@ -107,7 +107,14 @@ public final class Rv32 {
 
 	/** Adds the disk the machine was built for. Call after {@link #accelerate}: compilers are tried without it. */
 	public void attach(Disk disk) {
-		this.disk = new VirtioDisk(this, disk);
+		if (devices == null) devices = new Devices();
+		devices.disk = new VirtioDisk(this, disk);
+	}
+
+	/** Adds the network chip the machine was built for, like {@link #attach(Disk)}. */
+	public void attach(Nic nic) {
+		if (devices == null) devices = new Devices();
+		devices.net = new VirtioNet(this, nic);
 	}
 
 	void use(Rv32Native code) {
@@ -150,7 +157,7 @@ public final class Rv32 {
 
 	/** A machine booting a NOMMU Linux image with its device tree at the top of RAM. */
 	public static Rv32 linux(byte[] kernel, String commandLine, long bytes) {
-		byte[] dtb = DeviceTree.build(bytes, commandLine, false, 0, 0, false);
+		byte[] dtb = DeviceTree.build(bytes, commandLine, false, 0, 0, false, false);
 		Rv32 cpu = new Rv32(kernel, bytes, true);
 		int tree = (int) (bytes - dtb.length - 256) & ~15;
 		if (tree < kernel.length) throw new IllegalArgumentException("kernel does not fit in RAM");
@@ -179,16 +186,16 @@ public final class Rv32 {
 	}
 
 	public static Rv32 sv32(byte[] image, String commandLine, long bytes, byte[] initrd) {
-		return sv32(image, commandLine, bytes, initrd, false);
+		return sv32(image, commandLine, bytes, initrd, false, false);
 	}
 
-	/** @param disk whether an SSD follows through {@link #attach} */
-	public static Rv32 sv32(byte[] image, String commandLine, long bytes, byte[] initrd, boolean disk) {
+	/** @param disk whether an SSD follows through {@link #attach}, and {@code nic} whether a network chip does */
+	public static Rv32 sv32(byte[] image, String commandLine, long bytes, byte[] initrd, boolean disk, boolean nic) {
 		if (bytes < 4L << 20 || bytes > MAX_USED_BYTES) throw new IllegalArgumentException("invalid DRAM capacity");
 		int length = initrd == null ? 0 : initrd.length;
 		int start = ((int) bytes - 65536 - length) & ~4095;
 		if (start < image.length) throw new IllegalArgumentException("initrd does not fit in DRAM");
-		byte[] dtb = DeviceTree.build(bytes, commandLine, true, LINUX_BASE + start, length, disk);
+		byte[] dtb = DeviceTree.build(bytes, commandLine, true, LINUX_BASE + start, length, disk, nic);
 		Rv32 cpu = new Rv32(image, bytes, true, true);
 		if (length > 0) cpu.load(LINUX_BASE + start, initrd);
 		int tree = (int) (bytes - dtb.length - 256) & ~15;
@@ -306,7 +313,7 @@ public final class Rv32 {
 	}
 
 	private int header() {
-		return system ? HEADER + LINUX_HEADER + (supervisor ? 1 : 0) + (disk != null ? VirtioDisk.STATE : 0) : HEADER;
+		return system ? HEADER + LINUX_HEADER + (supervisor ? 1 : 0) + (devices != null ? devices.stateSize() : 0) : HEADER;
 	}
 
 	public void save(long[] state, int offset) {
@@ -324,7 +331,7 @@ public final class Rv32 {
 			state[at++] = mtimecmp;
 			state[at] = cycle;
 			if (supervisor) state[at + 1] = Integer.toUnsignedLong(satp);
-			if (disk != null) disk.save(state, at + 2);
+			if (devices != null) devices.save(state, at + 2);
 		}
 		int at = offset + header();
 		for (int number = 0; number < pageCount(); number++) {
@@ -380,7 +387,7 @@ public final class Rv32 {
 			mtimecmp = state[at++];
 			cycle = state[at];
 			if (supervisor) satp = (int) state[at + 1];
-			if (disk != null) disk.restore(state, at + 2);
+			if (devices != null) devices.restore(state, at + 2);
 		}
 		int at = offset + header();
 		for (int n = 0; n < used; n++) {
@@ -395,6 +402,7 @@ public final class Rv32 {
 
 	/** Number of retired instructions. On a trap PC still points at the faulting instruction. */
 	public int run(int limit, long deadlineNanos) {
+		if (devices != null) devices.poll();
 		if (accelerated && code == null) code = Rv32Native.ready(kind());
 		if (code != null) {
 			if (memory == null) {
@@ -441,12 +449,12 @@ public final class Rv32 {
 		if (supervisor) mip = external() ? mip | 512 : mip & ~512;
 	}
 
-	boolean hasDisk() {
-		return disk != null;
+	boolean hasDevices() {
+		return devices != null;
 	}
 
 	boolean external() {
-		return disk != null && disk.external();
+		return devices != null && devices.external();
 	}
 
 	/** The cause of the interrupt that {@link #interrupting} found. */
@@ -524,17 +532,17 @@ public final class Rv32 {
 		return address >= 0x10000000 && address < 0x12000000;
 	}
 
-	/** Registers of the disk and its interrupt controller. */
-	int diskRead(int address) {
-		return disk == null ? 0 : disk.read(address & ~3) >>> (address & 3) * 8;
+	/** Registers of the attached devices and their interrupt controller. */
+	int deviceRegister(int address) {
+		return devices == null ? 0 : devices.read(address & ~3) >>> (address & 3) * 8;
 	}
 
-	void diskWrite(int address, int value) {
-		if (disk != null && (address & 3) == 0) disk.write(address, value);
+	void setDeviceRegister(int address, int value) {
+		if (devices != null && (address & 3) == 0) devices.write(address, value);
 	}
 
 	int deviceRead(int address) {
-		if (VirtioDisk.at(address)) return diskRead(address);
+		if (Devices.at(address)) return deviceRegister(address);
 		return switch (address) {
 			case 0x10000000 -> input.isEmpty() ? 0 : input.poll() & 255;
 			case 0x10000005 -> (input.isEmpty() ? 0 : 1) | (output.size() < OUTPUT_BYTES ? 0x60 : 0);
@@ -547,8 +555,8 @@ public final class Rv32 {
 	}
 
 	void deviceWrite(int address, int value) {
-		if (VirtioDisk.at(address)) {
-			diskWrite(address, value);
+		if (Devices.at(address)) {
+			setDeviceRegister(address, value);
 			return;
 		}
 		switch (address) {

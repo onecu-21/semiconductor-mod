@@ -23,7 +23,7 @@ import com.semiconductor.sim.SimException;
  * A validated {@code .chip} file. Nothing in it is trusted: the spec is derived
  * from the netlist here, and the netlist must compile.
  */
-public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long dramBytes, byte[] bitcode, long diskBytes) {
+public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long dramBytes, byte[] bitcode, long diskBytes, boolean nic) {
 	/**
 	 * What a processor runs. An RV32IM chip has a program at address 0 and optional data
 	 * higher up. Console chips carry a command line. Sv32 gets its RAM from the board.
@@ -35,7 +35,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 	}
 
 	public ChipFile(ChipSpec spec, Netlist netlist) {
-		this(spec, netlist, null, 0, null, 0);
+		this(spec, netlist, null, 0, null, 0, false);
 	}
 
 	// Firmware chips have a fixed interface. Never take CPU wiring from an uploaded netlist.
@@ -90,9 +90,9 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 		try {
 			ChipFile chip = read(JsonParser.parseString(manifest).getAsJsonObject(), json, rom, program, blob, hash(data));
 			if (bitcode == null) return chip;
-			if (chip.firmware != null || chip.dramBytes != 0 || chip.diskBytes != 0 || rom != null)
+			if (chip.firmware != null || chip.dramBytes != 0 || chip.diskBytes != 0 || chip.nic || rom != null)
 				throw new SimException("LLVM bitcode requires a Verilog chip");
-			return new ChipFile(chip.spec, chip.netlist, null, 0, bitcode, 0);
+			return new ChipFile(chip.spec, chip.netlist, null, 0, bitcode, 0, false);
 		} catch (SimException e) {
 			throw e;
 		} catch (RuntimeException | StackOverflowError e) {
@@ -121,18 +121,19 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 				var pins = List.of(new ChipSpec.Pin("dram", false, 1, false));
 				var net = new Netlist(List.of(new Netlist.Port("dram", false, new int[]{2})), List.of(), java.util.Map.of());
 				var chip = packaged(manifest, hash, name, process, chipPackage, pins, net, null, 1024 * mib, process.maxCycles * 10);
-				return new ChipFile(chip.spec(), net, null, mib << 20, null, 0);
+				return new ChipFile(chip.spec(), net, null, mib << 20, null, 0, false);
 			}
-			if (top.equals("ssd")) {
-				long mib = manifest.get("size").getAsLong();
-				if (mib < 16 || mib > 1024 || program != null || blob != null || json != null || rom != null) {
-					throw new SimException("an SSD needs 16 to 1024 MiB and no firmware");
+			boolean nic = top.equals("nic");
+			if (top.equals("ssd") || nic) {
+				long mib = nic ? 0 : manifest.get("size").getAsLong();
+				if (!nic && (mib < 16 || mib > 1024) || program != null || blob != null || json != null || rom != null) {
+					throw new SimException(nic ? "a network chip has no firmware" : "an SSD needs 16 to 1024 MiB and no firmware");
 				}
 				// An input, so that it can share the net that the DRAM drives.
 				var pins = List.of(new ChipSpec.Pin("bus", true, 1, false));
 				var net = new Netlist(List.of(new Netlist.Port("bus", true, new int[]{2})), List.of(), java.util.Map.of());
-				var chip = packaged(manifest, hash, name, process, chipPackage, pins, net, null, 128 * mib, process.maxCycles * 10);
-				return new ChipFile(chip.spec(), net, null, 0, null, mib << 20);
+				var chip = packaged(manifest, hash, name, process, chipPackage, pins, net, null, nic ? 2048 : 128 * mib, process.maxCycles * 10);
+				return new ChipFile(chip.spec(), net, null, 0, null, mib << 20, nic);
 			}
 			boolean sv32 = top.equals("sv32");
 			boolean console = top.equals("linux") || sv32;
@@ -212,7 +213,7 @@ public record ChipFile(ChipSpec spec, Netlist netlist, Firmware firmware, long d
 		}
 		int cost = (int) Math.min(Integer.MAX_VALUE, chipPackage.cost + (gates * process.cost + 999) / 1000);
 		ChipSpec spec = new ChipSpec(hash, name, process.id, chipPackage.id, pins, firmware == null ? netlist.cells().size() : 1, area, cycles, cost);
-		return new ChipFile(spec, netlist, firmware, 0, null, 0);
+		return new ChipFile(spec, netlist, firmware, 0, null, 0, false);
 	}
 
 	private static String hash(byte[] data) {

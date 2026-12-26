@@ -1,6 +1,7 @@
 package com.semiconductor.gametest;
 
 import java.io.IOException;
+import java.util.List;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
@@ -250,8 +251,8 @@ public class ServerTests {
 	public void ssdBelongsToOneRunningBoard(GameTestHelper helper) {
 		ServerPlayer player = helper.makeMockServerPlayerInLevel();
 		WorkbenchBlockEntity bench = bench(helper, player, "sv32");
-		for (int slot = 1; slot <= 2; slot++) {
-			Network.issue(player, chip(slot == 1 ? "dram" : "ssd"));
+		for (int slot = 1; slot <= 3; slot++) {
+			Network.issue(player, chip(List.of("dram", "ssd", "nic").get(slot - 1)));
 			bench.act(player, BoardAction.PLACE, find(player, Content.CHIP_ITEM), slot, 0, 0);
 			player.getInventory().clearContent();
 			bench.act(player, BoardAction.WIRE, pin(bench, "dram"), slot << 8, 0, 0);
@@ -261,7 +262,16 @@ public class ServerTests {
 		String id = bench.design().chip(2).orElseThrow().disk();
 		helper.assertTrue(!id.isEmpty() && !id.equals(other.disk()), "SSDs share their contents");
 		bench.act(player, BoardAction.POWER, 1, 0, 0, 0);
-		helper.assertTrue(bench.powered(), "board with an SSD did not start");
+		helper.assertTrue(bench.powered(), "board with an SSD and a network chip did not start");
+		// Its network chip is in use, SSD or not.
+		var internet = com.semiconductor.internet.Internet.of(helper.getLevel().getServer());
+		String nic = bench.design().chip(3).orElseThrow().disk();
+		try {
+			internet.connect(nic);
+			throw helper.assertionException("the network chip is not connected");
+		} catch (com.semiconductor.sim.SimException e) {
+			// As it should be.
+		}
 		// A creative copy of the board has the same SSD.
 		BlockPos second = BENCH.above(2);
 		helper.setBlock(second, Content.PCB_WORKBENCH);
@@ -286,7 +296,7 @@ public class ServerTests {
 					var tag = bench.saveWithFullMetadata(helper.getLevel().registryAccess());
 					helper.assertTrue(tag.getLongArray("state").isPresent() && tag.getLongArray("ssd").isPresent(), "state lost: " + tag.keySet());
 					copy.act(player, BoardAction.POWER, 1, 0, 0, 0);
-					helper.assertTrue(copy.powered(), "the SSD was not released");
+					helper.assertTrue(copy.powered(), "the SSD or network chip was not released");
 					helper.setBlock(second, Blocks.AIR);
 					bench.clearRemoved();
 				})

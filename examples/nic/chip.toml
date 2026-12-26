@@ -1,0 +1,8 @@
+name = "NIC"
+process = "3nm"
+package = "DIP8"
+
+[nic]
+
+[pins]
+bus = 1

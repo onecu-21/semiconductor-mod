@@ -1,0 +1,10 @@
+#!/bin/sh
+# The addresses of this computer. The last byte of IPv5 and IPv7 is the network: 0 the game, 1 outside.
+[ -e /sys/class/net/eth0 ] || { echo "no network chip"; exit 1; }
+set -- $(tr : ' ' < /sys/class/net/eth0/address)
+ip=$((0x$3)).$((0x$4)).$((0x$5)).$((0x$6))
+number=$((0x$5 * 256 + 0x$6))
+echo "name pc$number"
+echo "IPv4 $ip"
+echo "IPv5 $ip.0"
+printf 'IPv6 fd05::%x\nIPv7 fd05::%x.0\n' $number $number

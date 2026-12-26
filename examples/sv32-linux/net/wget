@@ -1,0 +1,27 @@
+#!/bin/sh
+# http:// is the internet in the game. ehttp:// and ehttps:// are the real one, through the router.
+. /net/names
+port=
+for word; do
+    shift
+    case $word in
+        ehttp://*) port=8080 word=http://${word#ehttp://} ;;
+        ehttps://*) port=8443 word=http://${word#ehttps://} ;;
+        http://*)
+            rest=${word#http://}
+            site=${rest%%/*}
+            path=${rest#"$site"}
+            case $site in
+                \[*\]*) host=${site#\[} host=${host%%\]*} rest=${site#*\]} ;;
+                *) host=${site%%:*} rest=${site#"$host"} ;;
+            esac
+            known=$(name "$host")
+            if [ "$known" != "$host" ]; then
+                set -- "$@" --header "Host: $site"
+                word=http://$known$rest$path
+            fi ;;
+    esac
+    set -- "$@" "$word"
+done
+[ -z "$port" ] || export http_proxy=http://10.0.0.1:$port
+exec busybox wget "$@"

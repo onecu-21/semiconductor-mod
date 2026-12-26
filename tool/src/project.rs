@@ -35,6 +35,7 @@ struct Config {
     sv32: Option<Supervisor>,
     dram: Option<Dram>,
     ssd: Option<Ssd>,
+    nic: Option<Nic>,
     /// Run at exactly this many cycles per tick, if the chip is that fast.
     cycles: Option<u32>,
 }
@@ -59,6 +60,11 @@ struct Ssd {
     /// Capacity in MiB.
     size: u32,
 }
+
+/// A network chip has nothing to choose.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nic {}
 
 /// An RV32IM processor: a flat program at address 0, its RAM and optional data.
 #[derive(Deserialize)]
@@ -241,9 +247,12 @@ pub fn build(dir: &Path, output: Option<PathBuf>, llvm: bool) -> Result<PathBuf>
         bail!("unknown package {}; choose one of {}", config.package, names.join(", "));
     };
 
-    let devices = [config.rv32im.is_some(), config.linux.is_some(), config.sv32.is_some(), config.dram.is_some(), config.ssd.is_some()];
+    let devices = [config.rv32im.is_some(), config.linux.is_some(), config.sv32.is_some(), config.dram.is_some(), config.ssd.is_some(), config.nic.is_some()];
     ensure!(!llvm || (!devices.contains(&true) && config.rom.is_none()), "--llvm requires a Verilog project");
-    ensure!(devices.iter().filter(|&&v| v).count() <= 1, "choose one processor, DRAM or SSD");
+    ensure!(devices.iter().filter(|&&v| v).count() <= 1, "choose one processor, DRAM, SSD or network chip");
+    if config.nic.is_some() {
+        return build_processor(dir, output, &config, "nic", serde_json::json!({}), toml_text, limit, vec![]);
+    }
     if let Some(ssd) = &config.ssd {
         ensure!((16..=1024).contains(&ssd.size), "an SSD needs 16 to 1024 MiB");
         return build_processor(dir, output, &config, "ssd", serde_json::json!({"size": ssd.size}),
@@ -381,7 +390,7 @@ fn build_processor(
     if top == "dram" {
         ports.clear();
         ports.insert("dram".into(), serde_json::json!({"direction": "output", "bits": [0]}));
-    } else if top == "ssd" {
+    } else if top == "ssd" || top == "nic" {
         ports.clear();
         ports.insert("bus".into(), serde_json::json!({"direction": "input", "bits": [0]}));
     } else if top == "sv32" {

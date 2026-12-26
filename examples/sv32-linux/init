@@ -1,5 +1,5 @@
 #!/bin/sh
-export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH=/net:/bin:/sbin:/usr/bin:/usr/sbin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
@@ -15,6 +15,27 @@ if [ -b /dev/vda ]; then
         mke2fs /dev/vda >/dev/null
     fi
     mount -t ext4 /dev/vda /mnt && echo "SSD mounted on /mnt"
+fi
+if [ -e /sys/class/net/eth0 ]; then
+    # The network chip's hardware address ends in the IPv4 address.
+    eval "$(addr | awk '/^name/ { print "pc=" $2 } /^IPv4/ { print "ip=" $2 }')"
+    hostname "$pc"
+    mkdir -p /etc
+    echo "nameserver 10.0.0.1" > /etc/resolv.conf
+    echo "127.0.0.1 localhost" > /etc/hosts
+    ifconfig lo 127.0.0.1 up
+    ifconfig eth0 "$ip" netmask 255.0.0.0 up
+    route add default gw 10.0.0.1
+    # The computer's web site is /www, kept on the SSD if there is one.
+    if mountpoint -q /mnt; then
+        mkdir -p /mnt/www
+        ln -s /mnt/www /www
+    else
+        mkdir -p /www
+    fi
+    [ -e /www/index.html ] || echo "<h1>$pc</h1><p>Edit /www/index.html on $pc to change this page.</p>" > /www/index.html
+    serve 80 /www &
+    echo "Online as $pc, $ip. Try: addr, web http://router/, web ehttp://example.com/"
 fi
 export TERM=linux
 export PS1='sv32 # '

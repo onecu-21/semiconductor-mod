@@ -1,0 +1,8 @@
+#!/bin/sh
+# Like busybox nslookup, but takes addresses of every version.
+. /net/names
+for word; do
+    shift
+    set -- "$@" "$(name "$word")"
+done
+exec busybox nslookup "$@"

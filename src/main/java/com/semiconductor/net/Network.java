@@ -95,8 +95,8 @@ public final class Network {
 	public static void issue(ServerPlayer player, byte[] data) {
 		try {
 			ChipFile file = ChipFile.read(data);
-			// Every SSD is a different one, even of the same design.
-			ChipSpec spec = file.diskBytes() == 0 ? file.spec() : file.spec().withDisk(UUID.randomUUID().toString());
+			// Every SSD and network chip is a different one, even of the same design.
+			ChipSpec spec = file.diskBytes() == 0 && !file.nic() ? file.spec() : file.spec().withDisk(UUID.randomUUID().toString());
 			if (!player.hasInfiniteMaterials()) {
 				var inventory = player.getInventory();
 				int owned = 0;

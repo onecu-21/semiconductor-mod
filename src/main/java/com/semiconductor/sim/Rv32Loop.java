@@ -166,8 +166,8 @@ final class Rv32Loop implements Rv32.Loop {
 						}
 						if (store) {
 							cpu.deviceWrite(addr, b);
-							// The disk may have interrupted, or used up the time.
-							if (cpu.stop != Rv32.Stop.RUNNING || VirtioDisk.at(addr)) limit = retired + 1;
+							// A device may have interrupted, or used up the time.
+							if (cpu.stop != Rv32.Stop.RUNNING || Devices.at(addr)) limit = retired + 1;
 							rd = 0;
 							value = 0;
 							break;

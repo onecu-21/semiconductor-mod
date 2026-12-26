@@ -218,13 +218,13 @@ final class Rv32Native {
 	private static final ThreadLocal<Running> RUNNING = new ThreadLocal<>();
 
 	/** One stub for all CPUs: a stub bound to its CPU would keep it from being collected. */
-	private static final class DiskCall {
+	private static final class DeviceCall {
 		static final MemorySegment STUB;
 
 		static {
 			try {
 				var type = FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT);
-				var target = java.lang.invoke.MethodHandles.lookup().findStatic(DiskCall.class, "call", type.toMethodType());
+				var target = java.lang.invoke.MethodHandles.lookup().findStatic(DeviceCall.class, "call", type.toMethodType());
 				STUB = Linker.nativeLinker().upcallStub(target, type, Arena.global());
 			} catch (ReflectiveOperationException e) {
 				throw new ExceptionInInitializerError(e);
@@ -236,16 +236,16 @@ final class Rv32Native {
 			try {
 				var now = RUNNING.get();
 				var s = now.memory.registers;
-				// Data from the disk may touch new pages of RAM.
+				// Data from a device may touch new pages of RAM.
 				now.cpu.used = s.get(JAVA_INT, REST + 16 * 4);
 				int result = 0;
-				if (store != 0) now.cpu.diskWrite(address, value);
-				else result = now.cpu.diskRead(address);
+				if (store != 0) now.cpu.setDeviceRegister(address, value);
+				else result = now.cpu.deviceRegister(address);
 				s.set(JAVA_INT, REST + 16 * 4, now.cpu.used);
 				s.set(JAVA_INT, REST + 22 * 4, now.cpu.external() ? 1 : 0);
 				return result;
 			} catch (Throwable failure) {
-				LOG.log(System.Logger.Level.ERROR, "SSD access failed", failure);
+				LOG.log(System.Logger.Level.ERROR, "Device access failed", failure);
 				return 0;
 			}
 		}
@@ -256,7 +256,7 @@ final class Rv32Native {
 		s.set(JAVA_LONG, 0, cpu.mtime);
 		s.set(JAVA_LONG, 8, cpu.mtimecmp);
 		s.set(JAVA_LONG, 16, cpu.cycle);
-		s.set(JAVA_LONG, 24, cpu.hasDisk() ? DiskCall.STUB.address() : 0);
+		s.set(JAVA_LONG, 24, cpu.hasDevices() ? DeviceCall.STUB.address() : 0);
 		MemorySegment.copy(cpu.x, 0, s, JAVA_INT, INTS, 32);
 		int inputs = 0;
 		for (byte b : cpu.input) s.set(JAVA_BYTE, BUFFERS + inputs++, b);

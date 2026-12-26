@@ -102,6 +102,33 @@ chipc build counter        # counter/counter.chip 생성
 케이스를 부수면 PCB가 든 채로 나와서 들고 다닐 수 있습니다. 옮긴 뒤에는 전선을 다시 연결하고
 전원을 켜야 합니다. 철 7개로 구리 주괴를 둘러싸고 구리 아래에 돌 버튼을 놓아 만듭니다.
 
+## 인터넷
+
+[Sv32 Linux](examples/sv32-linux/README.md) 컴퓨터에 [네트워크 칩](examples/nic/README.md)을 놓고 `bus` 핀을
+`dram` 배선에 연결합니다. 같은 월드에서 네트워크 칩을 단 컴퓨터끼리는 전선 없이 서로 통신합니다.
+
+| | 주소 | 연결되는 곳 |
+| --- | --- | --- |
+| IPv4 | `10.0.0.3` | 월드 안의 컴퓨터 |
+| IPv5 | IPv4 뒤에 1바이트 추가: `1.1.1.1.1` | 끝이 1이면 실제 인터넷, 0이면 월드 안 |
+| IPv6 | `fd05::3` | 월드 안의 컴퓨터 |
+| IPv7 | IPv6 뒤에 1바이트 추가: `2606:4700:4700::1111.1` | IPv5와 같음 |
+
+`http://`는 월드 안의 웹이고 `ehttp://`와 `ehttps://`는 실제 인터넷입니다.
+
+```sh
+addr                          # 이 컴퓨터의 주소
+curl http://pc3/              # 다른 컴퓨터를 이름으로
+web ehttp://example.com/      # 실제 웹 페이지를 글자로 보기
+ping 1.1.1.1.1
+```
+
+컴퓨터마다 `/www`에 있는 파일을 웹에 공개합니다.
+
+실제 인터넷은 게임을 실행하는 컴퓨터의 회선을 씁니다. 싱글플레이에서는 켜져 있습니다. 전용 서버에서는
+꺼져 있고 `-Dsemiconductor.internet=true`를 주면 모든 플레이어가 서버의 회선을 쓰게 됩니다.
+`-Dsemiconductor.internet=false`를 주면 어디서나 꺼집니다. 집 공유기 같은 사설 주소는 항상 막습니다.
+
 ## 디스플레이와 RGB 램프
 
 **디스플레이**(32×32 픽셀, 24비트 색). 작업대의 한 면에 붙여 놓고, 35비트 출력을 그 면에 연결합니다.
@@ -191,7 +218,7 @@ unzip -p examples/counter/counter.chip simulate.bc | llvm-dis -o -
 
 `chipc build examples/rv32`로 [예제 펌웨어](examples/rv32/README.md)를 패키징할 수 있습니다. PCB에서 바이너리를 직접 실행하며 키보드, 4비트 입출력, 256×256 화면을 지원합니다. 이 기능은 모드와 chipc 0.10.0 이상이 필요합니다. 이 칩에서 [Doom을 돌리는 예제](examples/doom/README.md)도 있습니다. 그 폴더는 GPL-2.0-or-later입니다. [Linux를 부팅하는 칩](examples/linux/README.md)도 만들 수 있습니다. Linux PC에 GCC나 Clang이 있으면 JVM 옵션 `-Dsemiconductor.aot=true`로 이 칩들을 더 빠르게 실행할 수 있습니다.
 
-[외장 DRAM과 Sv32 CPU](examples/sv32/README.md)를 따로 제작해 PCB에서 연결할 수도 있습니다. 예제 펌웨어로 가상 메모리에 한 줄을 저장하고 다시 읽을 수 있습니다. [Sv32 Linux 부팅](examples/sv32-linux/README.md)도 지원합니다. 최대 1GiB [SSD](examples/ssd/README.md)를 달면 전원을 꺼도 파일이 남습니다.
+[외장 DRAM과 Sv32 CPU](examples/sv32/README.md)를 따로 제작해 PCB에서 연결할 수도 있습니다. 예제 펌웨어로 가상 메모리에 한 줄을 저장하고 다시 읽을 수 있습니다. [Sv32 Linux 부팅](examples/sv32-linux/README.md)도 지원합니다. 최대 1GiB [SSD](examples/ssd/README.md)를 달면 전원을 꺼도 파일이 남고, [네트워크 칩](#인터넷)을 달면 인터넷에 연결됩니다.
 
 ## ROM 칩
 

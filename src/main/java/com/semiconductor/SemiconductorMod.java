@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.semiconductor.sim.Disk;
+import com.semiconductor.internet.Internet;
 import com.semiconductor.net.Network;
 import com.semiconductor.world.CaseBlock;
 import com.semiconductor.world.Content;
@@ -20,7 +21,10 @@ public class SemiconductorMod implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
-		ServerLifecycleEvents.SERVER_STOPPED.register(server -> Disk.closeAll());
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			Disk.closeAll();
+			Internet.stop(server);
+		});
 		Content.register();
 		Network.register();
 		UseBlockCallback.EVENT.register(CaseBlock::finishWire);

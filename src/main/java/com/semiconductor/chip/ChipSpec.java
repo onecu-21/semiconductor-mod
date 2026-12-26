@@ -7,7 +7,8 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 /**
  * What a chip item carries. The netlist itself stays on the server, stored
- * under {@code hash}. An SSD also has an id in {@code disk}, which names its contents.
+ * under {@code hash}. An SSD also has an id in {@code disk}, which names its contents,
+ * and a network chip one that its address belongs to.
  */
 public record ChipSpec(String hash, String name, String process, String chipPackage, List<Pin> pins,
 		int cells, int area, int cyclesPerTick, int cost, String disk) {
