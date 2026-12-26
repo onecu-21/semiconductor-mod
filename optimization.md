@@ -17,6 +17,7 @@
 | 0.9.0 · 태그 없음 | [`063d7de`](https://github.com/onecu-21/semiconductor-mod/commit/063d7de7e6ff3b9dae8b0baeda60abfe7a6c5097) | JVM과 네이티브 배치 실행, 실행 시작 시 유휴 검사, 워커 최대 4개 | 유지 |
 | v0.10.0 | [`a2cee22`](https://github.com/onecu-21/semiconductor-mod/commit/a2cee22) | RV32IM과 Linux 칩, 페이지 방식 RAM, RV32 네이티브 백엔드(기본 꺼짐) | 유지 |
 | v0.11.0 | [`bf729e3`](https://github.com/onecu-21/semiconductor-mod/commit/bf729e3) | RV32 핫 루프 JIT, LLVM ORC JIT와 기계어 디스크 캐시, 외장 DRAM과 SSD를 쓰는 Sv32 CPU(JIT는 기본 꺼짐) | 유지 |
+| v0.12.0 | [`c655e05`](https://github.com/onecu-21/semiconductor-mod/commit/c655e05) | Sv32 CPU의 네트워크 칩. 실행 방식은 v0.11.0과 같고 성능은 다시 재지 않음 | 유지 |
 
 시간 예산은 기판 하나가 한 번에 실행할 수 있는 시간이고, 사이클 상한은 게임이 허용하는 최대 작업량이다. 따라서 예산을 20ms에서 40ms로 늘리거나 상한을 10배 높였다고 해서 초당 처리량도 같은 비율로 늘었다고 볼 수는 없다. 실제 처리량은 아래 [커밋별 비교](#커밋별-비교)에서 같은 40ms 기준으로 비교했다.
 

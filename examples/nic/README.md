@@ -1,6 +1,6 @@
 # 네트워크 칩
 
-Sv32 Linux 컴퓨터를 인터넷에 연결한다. 이 소스에서 빌드한 모드와 `chipc`가 필요하다.
+Sv32 Linux 컴퓨터를 인터넷에 연결한다. 모드와 `chipc` 0.12.0 이상이 필요하다.
 
 ```sh
 chipc build examples/nic
