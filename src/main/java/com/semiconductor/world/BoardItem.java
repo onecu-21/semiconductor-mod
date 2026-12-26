@@ -11,7 +11,7 @@ import net.minecraft.world.item.component.TooltipDisplay;
 
 import com.semiconductor.board.BoardDesign;
 
-/** A finished board; use it on an empty workbench to run it. */
+/** A finished board; use it on an empty workbench or case to run it. */
 public class BoardItem extends Item {
 	public BoardItem(Properties properties) {
 		super(properties);
@@ -26,6 +26,10 @@ public class BoardItem extends Item {
 	@Override
 	@SuppressWarnings("deprecation")
 	public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display, Consumer<Component> lines, TooltipFlag flag) {
+		listChips(stack, lines);
+	}
+
+	static void listChips(ItemStack stack, Consumer<Component> lines) {
 		BoardDesign design = stack.get(Content.BOARD);
 		if (design != null) {
 			design.chips().forEach(c -> lines.accept(Component.literal(c.spec().name()).withStyle(ChatFormatting.GRAY)));

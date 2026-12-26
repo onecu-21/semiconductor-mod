@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "semiconductor:block/display_side",
+    "north": "semiconductor:block/case_front_on",
+    "south": "semiconductor:block/case_back",
+    "east": "semiconductor:block/display_side",
+    "west": "semiconductor:block/display_side",
+    "up": "semiconductor:block/display_side",
+    "down": "semiconductor:block/display_side"
+  }
+}

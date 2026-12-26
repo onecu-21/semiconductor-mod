@@ -7,6 +7,7 @@
     "semiconductor:rgb_lamp",
     "semiconductor:cable",
     "semiconductor:keyboard",
-    "semiconductor:console"
+    "semiconductor:console",
+    "semiconductor:case"
   ]
 }

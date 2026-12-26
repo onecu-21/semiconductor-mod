@@ -24,6 +24,8 @@ public class SemiconductorModClient implements ClientModInitializer {
 				Content.RGB_LAMP_ENTITY, context -> new RgbLampRenderer());
 		BlockEntityRenderers.register((WritableRegistry<BlockEntityRendererProvider<?, ?>>) BuiltInClientRegistries.BLOCK_ENTITY_RENDERER,
 				Content.CONSOLE_ENTITY, context -> new ConsoleRenderer(context.font()));
+		BlockEntityRenderers.register((WritableRegistry<BlockEntityRendererProvider<?, ?>>) BuiltInClientRegistries.BLOCK_ENTITY_RENDERER,
+				Content.CASE_ENTITY, context -> new CaseRenderer());
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.LampColor.TYPE, (payload, context) ->
 				context.client().setScreenAndShow(new ColorScreen(payload.pos(), payload.color())));
 		ClientPlayNetworking.registerGlobalReceiver(Payloads.OpenTerminal.TYPE, (payload, context) ->

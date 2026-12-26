@@ -49,9 +49,9 @@ public class RgbLampBlock extends Block implements EntityBlock {
 		update(state, level, pos);
 	}
 
-	private void update(BlockState state, Level level, BlockPos pos) {
+	void update(BlockState state, Level level, BlockPos pos) {
 		if (!level.isClientSide()) {
-			int power = level.getBestNeighborSignal(pos);
+			int power = Math.max(level.getBestNeighborSignal(pos), WirePower.at(level, pos));
 			if (power != state.getValue(POWER)) {
 				level.setBlock(pos, state.setValue(POWER, power), Block.UPDATE_CLIENTS);
 			}

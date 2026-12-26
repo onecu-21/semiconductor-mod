@@ -10,7 +10,7 @@
   "message.semiconductor.cost": "이 칩은 레드스톤 가루 %s개가 필요합니다. 보유: %s개",
   "message.semiconductor.issued": "%s 칩을 제작했습니다 (레드스톤 %s개, 틱당 %s 사이클).",
   "message.semiconductor.too_fast": "잠시 후 다시 올려 주세요.",
-  "message.semiconductor.occupied": "작업대에 이미 기판이 있습니다.",
+  "message.semiconductor.occupied": "이미 기판이 들어 있습니다.",
   "message.semiconductor.installed": "기판을 장착했습니다.",
   "screen.semiconductor.terminal.hint": "chipc로 프로젝트를 빌드한 뒤 .chip 파일을 여세요.",
   "screen.semiconductor.terminal.open": "파일 열기…",
@@ -44,5 +44,14 @@
   "block.semiconductor.keyboard": "키보드",
   "screen.semiconductor.typing": "키보드 입력 중 — Esc로 끝내기",
   "block.semiconductor.console": "콘솔",
+  "block.semiconductor.case": "컴퓨터 케이스",
+  "message.semiconductor.case_empty": "먼저 PCB를 넣으세요.",
+  "message.semiconductor.port_picked": "'%s' 포트를 골랐습니다. 연결할 장치를 우클릭하세요.",
+  "message.semiconductor.port_plugged": "'%s' 포트를 연결했습니다.",
+  "message.semiconductor.port_unplugged": "'%s' 포트의 연결을 끊었습니다.",
+  "message.semiconductor.port_cancelled": "연결을 취소했습니다.",
+  "message.semiconductor.port_bad": "포트를 연결할 수 없는 블록입니다.",
+  "message.semiconductor.port_far": "너무 멉니다. 전선은 %s블록까지 닿습니다.",
+  "message.semiconductor.port_full": "포트 하나에는 전선을 %s개까지 연결할 수 있습니다.",
   "screen.semiconductor.console.close": "Esc로 닫기"
 }

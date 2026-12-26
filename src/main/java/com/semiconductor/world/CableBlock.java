@@ -101,6 +101,7 @@ public class CableBlock extends PipeBlock {
 		Set<BlockPos> network = network(level, pos);
 		int power = 0;
 		for (BlockPos cable : network) {
+			power = Math.max(power, WirePower.at(level, cable));
 			for (Direction direction : Direction.values()) {
 				BlockPos source = cable.relative(direction);
 				BlockState neighbor = level.getBlockState(source);

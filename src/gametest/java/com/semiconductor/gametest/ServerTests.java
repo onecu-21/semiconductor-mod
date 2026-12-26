@@ -18,6 +18,9 @@ import com.semiconductor.board.BoardDesign;
 import com.semiconductor.chip.ChipSpec;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Network;
+import com.semiconductor.world.CableBlock;
+import com.semiconductor.world.CaseBlock;
+import com.semiconductor.world.CaseBlockEntity;
 import com.semiconductor.world.Content;
 import com.semiconductor.world.ConsoleBlockEntity;
 import com.semiconductor.world.DisplayBlock;
@@ -151,6 +154,94 @@ public class ServerTests {
 					copy.patch(31, new int[65]);
 					copy.patch(-1, new int[64]);
 					copy.patch(Integer.MAX_VALUE, new int[64]);
+				})
+				.thenSucceed();
+	}
+
+	private static void click(GameTestHelper helper, ServerPlayer player, BlockPos at, Direction face, net.minecraft.world.phys.Vec3 offset) {
+		BlockPos pos = helper.absolutePos(at);
+		var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos).add(offset), face, pos, false);
+		player.gameMode.useItemOn(player, helper.getLevel(), player.getMainHandItem(), net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+	}
+
+	private static void plug(GameTestHelper helper, ServerPlayer player, Direction port, BlockPos target) {
+		Direction facing = helper.getBlockState(BENCH).getValue(CaseBlock.FACING);
+		click(helper, player, BENCH, facing.getOpposite(), CaseBlock.port(facing, port.get3DDataValue()));
+		click(helper, player, target, Direction.UP, new net.minecraft.world.phys.Vec3(0, 0.5, 0));
+	}
+
+	/** Everything through real clicks: the board in, wires from the ports, the power button, and the case moved. */
+	@GameTest(maxTicks = 300)
+	public void caseRunsABoardOverVirtualWires(GameTestHelper helper) {
+		ServerPlayer player = helper.makeMockServerPlayerInLevel();
+		WorkbenchBlockEntity bench = bench(helper, player, "inverter");
+		bench.act(player, BoardAction.CONNECT, Direction.WEST.get3DDataValue(), pin(bench, "a"), 0, 1);
+		bench.act(player, BoardAction.CONNECT, Direction.EAST.get3DDataValue(), pin(bench, "y"), 0, 4);
+		BoardDesign design = bench.design();
+		helper.setBlock(BENCH, Blocks.AIR);
+		helper.killAllEntities();
+		Direction facing = Direction.EAST;
+		helper.setBlock(BENCH, Content.CASE.defaultBlockState().setValue(CaseBlock.FACING, facing));
+		CaseBlockEntity box = helper.getBlockEntity(BENCH, CaseBlockEntity.class);
+		BlockPos lever = new BlockPos(5, 1, 0), lamp = new BlockPos(5, 1, 5), cable = new BlockPos(0, 1, 6);
+		helper.setBlock(BENCH.below(2), Blocks.STONE);
+		helper.setBlock(lever, Blocks.REDSTONE_BLOCK);
+		helper.setBlock(lamp, Content.RGB_LAMP);
+		helper.setBlock(cable, Content.CABLE);
+		helper.setBlock(cable.east(), Blocks.REDSTONE_LAMP);
+		player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, com.semiconductor.world.BoardItem.of(design));
+		click(helper, player, BENCH, Direction.UP, new net.minecraft.world.phys.Vec3(0, 0.5, 0));
+		player.getInventory().clearContent();
+		helper.assertTrue(box.design().equals(design), "the board did not go in");
+		plug(helper, player, Direction.WEST, lever);
+		plug(helper, player, Direction.EAST, lamp);
+		plug(helper, player, Direction.EAST, cable);
+		plug(helper, player, Direction.UP, BENCH.below(2));
+		helper.assertTrue(box.wires().size() == 3, "wires: " + box.wires());
+		click(helper, player, BENCH, facing, net.minecraft.world.phys.Vec3.ZERO);
+		helper.assertTrue(box.powered() && helper.getBlockState(BENCH).getValue(CaseBlock.LIT), "the button did not switch it on");
+		ItemStack[] dropped = new ItemStack[1];
+		helper.startSequence()
+				.thenWaitUntil(() -> helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 14
+						&& helper.getBlockState(cable).getValue(CableBlock.POWER) == 14, "~1 should be 14 at both ends"))
+				.thenExecute(() -> helper.assertTrue(helper.getBlockState(cable.east()).getValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT), "vanilla lamp is off"))
+				.thenExecute(() -> {
+					var registries = helper.getLevel().registryAccess();
+					helper.assertTrue(!box.getUpdateTag(registries).contains("state"), "RAM sent to clients");
+					var copy = (CaseBlockEntity) BlockEntity.loadStatic(helper.absolutePos(BENCH), box.getBlockState(), box.saveWithFullMetadata(registries), registries);
+					helper.assertTrue(copy.wires().equals(box.wires()) && copy.powered() && copy.design().equals(design), "not saved");
+					// The input is gone, and so is its wire.
+					helper.setBlock(lever, Blocks.AIR);
+				})
+				.thenWaitUntil(() -> helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 15 && box.wires().size() == 2, "~0 should be 15"))
+				// The same clicks again take a wire out.
+				.thenExecute(() -> plug(helper, player, Direction.EAST, lamp))
+				.thenExecute(() -> helper.assertTrue(helper.getBlockState(lamp).getValue(RgbLampBlock.POWER) == 0 && box.wires().size() == 1, "still connected"))
+				.thenExecute(() -> {
+					helper.getLevel().destroyBlock(helper.absolutePos(BENCH), true);
+					var items = helper.getEntities(net.minecraft.world.entity.EntityTypes.ITEM);
+					dropped[0] = items.stream().map(e -> e.getItem()).filter(i -> i.is(Content.CASE_ITEM)).findFirst().orElse(ItemStack.EMPTY);
+					helper.assertTrue(items.size() == 1 && design.equals(dropped[0].get(Content.BOARD)), "the board is not in the dropped case");
+				})
+				.thenWaitUntil(() -> helper.assertTrue(helper.getBlockState(cable).getValue(CableBlock.POWER) == 0, "cable still on"))
+				.thenExecute(() -> {
+					player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, dropped[0].copy());
+					click(helper, player, BENCH.below(2), Direction.UP, new net.minecraft.world.phys.Vec3(0, 0.5, 0));
+					helper.assertTrue(helper.getBlockEntity(BENCH.below(), CaseBlockEntity.class).design().equals(design), "the board was lost on placing");
+					// Sneaking with empty hands: a port lets go of its wires, the front gives the board back.
+					BlockPos moved = BENCH.below();
+					CaseBlockEntity placed = helper.getBlockEntity(moved, CaseBlockEntity.class);
+					Direction front = placed.getBlockState().getValue(CaseBlock.FACING);
+					player.getInventory().clearContent();
+					var port = CaseBlock.port(front, 2);
+					click(helper, player, moved, front.getOpposite(), port);
+					click(helper, player, cable, Direction.UP, new net.minecraft.world.phys.Vec3(0, 0.5, 0));
+					helper.assertTrue(placed.wires().size() == 1, "not wired again");
+					player.setShiftKeyDown(true);
+					click(helper, player, moved, front.getOpposite(), port);
+					click(helper, player, moved, front, net.minecraft.world.phys.Vec3.ZERO);
+					helper.assertTrue(placed.wires().isEmpty() && placed.design().chips().isEmpty(), "not taken apart");
+					helper.assertTrue(design.equals(player.getInventory().getItem(find(player, Content.BOARD_ITEM)).get(Content.BOARD)), "no board in hand");
 				})
 				.thenSucceed();
 	}

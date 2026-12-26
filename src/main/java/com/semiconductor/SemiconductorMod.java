@@ -2,6 +2,7 @@ package com.semiconductor;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 
 import net.minecraft.resources.Identifier;
 
@@ -10,6 +11,7 @@ import org.slf4j.LoggerFactory;
 
 import com.semiconductor.sim.Disk;
 import com.semiconductor.net.Network;
+import com.semiconductor.world.CaseBlock;
 import com.semiconductor.world.Content;
 
 public class SemiconductorMod implements ModInitializer {
@@ -21,6 +23,7 @@ public class SemiconductorMod implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> Disk.closeAll());
 		Content.register();
 		Network.register();
+		UseBlockCallback.EVENT.register(CaseBlock::finishWire);
 	}
 
 	public static Identifier id(String path) {

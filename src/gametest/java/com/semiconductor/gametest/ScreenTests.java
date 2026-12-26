@@ -15,6 +15,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 import com.semiconductor.board.BoardDesign;
 import com.semiconductor.chip.ChipFile;
@@ -26,6 +29,8 @@ import com.semiconductor.client.TerminalScreen;
 import com.semiconductor.net.BoardAction;
 import com.semiconductor.net.Payloads;
 import com.semiconductor.world.BoardItem;
+import com.semiconductor.world.CaseBlock;
+import com.semiconductor.world.CaseBlockEntity;
 import com.semiconductor.world.ChipLibrary;
 import com.semiconductor.world.ConsoleBlockEntity;
 import com.semiconductor.world.RgbLampBlockEntity;
@@ -127,15 +132,9 @@ public class ScreenTests implements FabricClientGameTest {
 			server.runCommand("setblock " + at(driver) + " semiconductor:pcb_workbench");
 			server.runCommand("setblock " + at(screen) + " semiconductor:console[facing=north]");
 			server.runOnServer(s -> {
-				var cpu = ChipLibraryAccess.add(s, ServerTests.chip("sv32"));
-				var dram = ChipLibraryAccess.add(s, ServerTests.chip("dram"));
-				int up = Direction.UP.get3DDataValue();
-				var design = BoardDesign.EMPTY.withChip(0, cpu).withChip(1, dram)
-						.withWire(new BoardDesign.PinRef(0, pinIndex(cpu, "dram")), new BoardDesign.PinRef(1, 0))
-						.withConnector(up, new BoardDesign.Connector(up, new BoardDesign.PinRef(0, pinIndex(cpu, "screen")), 0, BoardDesign.WIDE_DISPLAY_WIDTH));
 				bench(s, driver).act(player(s), BoardAction.POWER, 0, 0, 0, 0);
 				bench(s, driver).act(player(s), BoardAction.REMOVE, 0, 0, 0, 0);
-				bench(s, driver).install(player(s), BoardItem.of(design));
+				bench(s, driver).install(player(s), computer(s));
 				bench(s, driver).act(player(s), BoardAction.POWER, 1, 0, 0, 0);
 				player(s).getInventory().clearContent();
 			});
@@ -169,7 +168,49 @@ public class ScreenTests implements FabricClientGameTest {
 			context.waitTicks(5);
 			context.runOnClient(client -> check(client.gui.screen() == null, "Esc did not close the console"));
 			context.takeScreenshot("console-block");
+
+			// The same computer in a case, seen from behind, on a console further away.
+			server.runCommand("setblock " + at(driver) + " minecraft:air");
+			server.runCommand("setblock " + at(screen) + " minecraft:air");
+			BlockPos box = feet.offset(1, 0, 4);
+			BlockPos console = feet.offset(-2, 1, 6);
+			server.runCommand("setblock " + at(box) + " semiconductor:case[facing=south]");
+			server.runCommand("setblock " + at(console) + " semiconductor:console[facing=north]");
+			server.runCommand("setblock " + at(feet.offset(2, 0, 6)) + " semiconductor:rgb_lamp");
+			server.runCommand("setblock " + at(feet.offset(-1, 0, 4)) + " semiconductor:case[facing=north,lit=true]");
+			server.runOnServer(s -> {
+				var p = player(s);
+				((CaseBlockEntity) s.overworld().getBlockEntity(box)).install(p, computer(s));
+				p.getInventory().clearContent();
+				for (var wire : new Object[][] {{Direction.UP, console}, {Direction.EAST, feet.offset(2, 0, 6)}}) {
+					Direction port = (Direction) wire[0];
+					use(p, box, Direction.NORTH, Vec3.atCenterOf(box).add(CaseBlock.port(Direction.SOUTH, port.get3DDataValue())));
+					use(p, (BlockPos) wire[1], Direction.NORTH, Vec3.atCenterOf((BlockPos) wire[1]));
+				}
+				use(p, box, Direction.SOUTH, Vec3.atCenterOf(box));
+			});
+			server.runCommand("tp @a " + (feet.getX() + 0.5) + " " + (feet.getY() + 0.5) + " " + (feet.getZ() + 0.5) + " 0 10");
+			context.waitTicks(60);
+			context.runOnClient(client -> {
+				check(((CaseBlockEntity) client.level.getBlockEntity(box)).wires().size() == 2, "the client has no wires");
+				check(((ConsoleBlockEntity) client.level.getBlockEntity(console)).line(0).equals("Sv32 DRAM ready"), "nothing came over the wire");
+			});
+			context.takeScreenshot("case");
 		}
+	}
+
+	/** An Sv32 board with its screen on Up. */
+	private static ItemStack computer(MinecraftServer server) {
+		var cpu = ChipLibraryAccess.add(server, ServerTests.chip("sv32"));
+		var dram = ChipLibraryAccess.add(server, ServerTests.chip("dram"));
+		int up = Direction.UP.get3DDataValue();
+		return BoardItem.of(BoardDesign.EMPTY.withChip(0, cpu).withChip(1, dram)
+				.withWire(new BoardDesign.PinRef(0, pinIndex(cpu, "dram")), new BoardDesign.PinRef(1, 0))
+				.withConnector(up, new BoardDesign.Connector(up, new BoardDesign.PinRef(0, pinIndex(cpu, "screen")), 0, BoardDesign.WIDE_DISPLAY_WIDTH)));
+	}
+
+	private static void use(net.minecraft.server.level.ServerPlayer player, BlockPos pos, Direction face, Vec3 at) {
+		player.gameMode.useItemOn(player, player.level(), ItemStack.EMPTY, InteractionHand.MAIN_HAND, new BlockHitResult(at, face, pos, false));
 	}
 
 	private static int pinIndex(ChipSpec spec, String name) {

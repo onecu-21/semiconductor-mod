@@ -10,7 +10,7 @@
   "message.semiconductor.cost": "This chip costs %s redstone dust; you have %s.",
   "message.semiconductor.issued": "Fabricated %s for %s redstone (%s cycles per tick).",
   "message.semiconductor.too_fast": "Wait a moment before uploading again.",
-  "message.semiconductor.occupied": "The workbench already holds a board.",
+  "message.semiconductor.occupied": "There is already a board in it.",
   "message.semiconductor.installed": "Board installed.",
   "screen.semiconductor.terminal.hint": "Build your project with chipc, then open the .chip file.",
   "screen.semiconductor.terminal.open": "Open file…",
@@ -44,5 +44,14 @@
   "block.semiconductor.keyboard": "Keyboard",
   "screen.semiconductor.typing": "Typing on the keyboard — Esc to stop",
   "block.semiconductor.console": "Console",
+  "block.semiconductor.case": "Computer Case",
+  "message.semiconductor.case_empty": "Put a circuit board in first.",
+  "message.semiconductor.port_picked": "Port %s picked. Right-click a device to connect.",
+  "message.semiconductor.port_plugged": "Port %s connected.",
+  "message.semiconductor.port_unplugged": "Port %s disconnected.",
+  "message.semiconductor.port_cancelled": "Connection cancelled.",
+  "message.semiconductor.port_bad": "A port cannot connect to this.",
+  "message.semiconductor.port_far": "Too far: a wire reaches %s blocks.",
+  "message.semiconductor.port_full": "A port takes at most %s wires.",
   "screen.semiconductor.console.close": "Esc to close"
 }

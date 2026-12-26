@@ -31,7 +31,7 @@ public class WorkbenchBlock extends Block implements EntityBlock {
 	@Override
 	@SuppressWarnings("unchecked")
 	public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
-		if (level.isClientSide() || type != Content.WORKBENCH_ENTITY) {
+		if (level.isClientSide() || type != Content.WORKBENCH_ENTITY && type != Content.CASE_ENTITY) {
 			return null;
 		}
 		return (l, pos, s, entity) -> ((WorkbenchBlockEntity) entity).tick();
@@ -39,7 +39,7 @@ public class WorkbenchBlock extends Block implements EntityBlock {
 
 	@Override
 	protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
-		if (!stack.has(Content.BOARD)) {
+		if (!stack.is(Content.BOARD_ITEM)) {
 			return InteractionResult.TRY_WITH_EMPTY_HAND;
 		}
 		if (level.getBlockEntity(pos) instanceof WorkbenchBlockEntity bench && player instanceof ServerPlayer serverPlayer) {

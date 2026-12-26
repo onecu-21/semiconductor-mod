@@ -90,6 +90,26 @@ pin) or a face connector. Clicking a connector steps through the bits of a bus.
 **Eject board** turns the board into an item that can be installed in another
 empty workbench.
 
+## Computer case
+
+Runs a finished board without the workbench.
+
+1. Right-click the case with a board from **Eject board** to put it in.
+2. The back has six ports, named after the faces in the editor: Down, Up, North
+   in the top row, South, West, East below. Right-click a port, then a device.
+   A virtual wire joins them, up to 64 blocks apart, with no cable in between.
+   The same two clicks again remove it.
+3. The front is the power button.
+
+A port connects to displays, keyboards, consoles, RGB lamps, cables and anything
+that gives off redstone, such as a lever. To send redstone to other blocks, connect
+the port to a cable next to them. The faces of the case itself carry nothing.
+
+With empty hands, sneak and right-click the front to take the board out, or a port to
+remove all its wires. A broken case keeps the board, so it can be carried around;
+it has to be wired up and switched on again. Craft it from seven iron ingots around
+a copper ingot, with a stone button below the copper.
+
 ## Display and RGB lamp
 
 **Display** (32×32 pixels, 24-bit color). Put it against a face of the workbench

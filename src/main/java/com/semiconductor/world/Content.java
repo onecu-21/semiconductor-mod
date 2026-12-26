@@ -51,6 +51,12 @@ public final class Content {
 			BuiltInRegistries.BLOCK_ENTITY_TYPE, SemiconductorMod.id("console"),
 			new BlockEntityType<>(ConsoleBlockEntity::new, Set.of(CONSOLE)));
 
+	public static final Block CASE = block("case", CaseBlock::new);
+	public static final Item CASE_ITEM = item("case", p -> new CaseItem(CASE, p), new Item.Properties().useBlockDescriptionPrefix());
+	public static final BlockEntityType<CaseBlockEntity> CASE_ENTITY = Registry.register(
+			BuiltInRegistries.BLOCK_ENTITY_TYPE, SemiconductorMod.id("case"),
+			new BlockEntityType<>(CaseBlockEntity::new, Set.of(CASE)));
+
 	public static final Item DISPLAY_ITEM = blockItem("display", DISPLAY);
 	public static final Item RGB_LAMP_ITEM = blockItem("rgb_lamp", RGB_LAMP);
 	public static final Item DESIGN_TERMINAL_ITEM = blockItem("design_terminal", DESIGN_TERMINAL);
@@ -94,6 +100,7 @@ public final class Content {
 		CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.REDSTONE_BLOCKS).register(output -> {
 			output.accept(DESIGN_TERMINAL_ITEM);
 			output.accept(PCB_WORKBENCH_ITEM);
+			output.accept(CASE_ITEM);
 			output.accept(DISPLAY_ITEM);
 			output.accept(RGB_LAMP_ITEM);
 			output.accept(CABLE_ITEM);

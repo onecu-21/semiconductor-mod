@@ -2,6 +2,7 @@ package com.semiconductor.world;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.LongStream;
 
@@ -19,6 +20,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.ValueInput;
@@ -35,17 +37,40 @@ import com.semiconductor.sim.Disk;
 import com.semiconductor.sim.SimException;
 
 public class WorkbenchBlockEntity extends BlockEntity {
-	private BoardDesign design = BoardDesign.EMPTY;
+	protected BoardDesign design = BoardDesign.EMPTY;
 	private boolean powered;
 	private long[] savedState;
 	/** What was on the SSDs when that state was saved. */
 	private long[] savedStamps;
 	private Simulation simulation;
 	/** Redstone level on each face, indexed by {@link Direction#get3DDataValue}. */
-	private final int[] signals = new int[BoardDesign.SIDES];
+	protected final int[] signals = new int[BoardDesign.SIDES];
 
 	public WorkbenchBlockEntity(BlockPos pos, BlockState state) {
-		super(Content.WORKBENCH_ENTITY, pos, state);
+		this(Content.WORKBENCH_ENTITY, pos, state);
+	}
+
+	protected WorkbenchBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+		super(type, pos, state);
+	}
+
+	/** Where the devices on a connector are. All of these are loaded. */
+	protected List<BlockPos> targets(int side) {
+		return List.of(worldPosition.relative(Direction.from3DDataValue(side)));
+	}
+
+	/** The redstone level that comes in on a connector. */
+	protected int received(int side) {
+		Direction direction = Direction.from3DDataValue(side);
+		return level.getSignal(worldPosition.relative(direction), direction);
+	}
+
+	/** Called when {@link #signals} has changed. */
+	protected void sendSignals() {
+		level.updateNeighborsAt(worldPosition, getBlockState().getBlock(), null);
+	}
+
+	protected void powerChanged() {
 	}
 
 	public BoardDesign design() {
@@ -131,7 +156,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		player.getInventory().placeItemBackInInventory(stack, Prediction.SERVER_ONLY);
 	}
 
-	private void eject(ServerPlayer player) {
+	protected void eject(ServerPlayer player) {
 		if (!design.chips().isEmpty()) {
 			give(player, BoardItem.of(design));
 			design = BoardDesign.EMPTY;
@@ -140,7 +165,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 
 	public void install(ServerPlayer player, ItemStack stack) {
 		BoardDesign board = stack.get(Content.BOARD);
-		if (board == null) {
+		if (board == null || !stack.is(Content.BOARD_ITEM)) {
 			return;
 		}
 		if (!design.chips().isEmpty()) {
@@ -168,7 +193,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		});
 	}
 
-	private void powerOn(ServerPlayer player) {
+	protected void powerOn(ServerPlayer player) {
 		if (powered) {
 			return;
 		}
@@ -176,12 +201,13 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			simulation = new Simulation(link());
 			powered = true;
 			setChanged();
+			powerChanged();
 		} catch (SimException e) {
 			player.sendOverlayMessage(Component.translatable("message.semiconductor.error", e.getMessage()));
 		}
 	}
 
-	private void powerOff() {
+	protected void powerOff() {
 		if (simulation != null) {
 			simulation.board.close();
 		}
@@ -191,6 +217,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		powered = false;
 		emit(new int[BoardDesign.SIDES]);
 		setChanged();
+		powerChanged();
 	}
 
 	void tick() {
@@ -213,12 +240,11 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		long[] inputs = new long[board.inputs().size()];
 		for (int i = 0; i < inputs.length; i++) {
 			BoardDesign.Connector connector = board.inputs().get(i);
-			Direction side = Direction.from3DDataValue(connector.side());
 			if (BoardDesign.isKeyboard(connector.width())) {
-				inputs[i] = typed(worldPosition.relative(side), connector.width());
+				inputs[i] = typed(connector.side(), connector.width());
 				continue;
 			}
-			int signal = level.getSignal(worldPosition.relative(side), side);
+			int signal = received(connector.side());
 			inputs[i] = connector.width() == 1 ? (signal > 0 ? 1 : 0) : signal;
 		}
 		// A console answers on the connector that feeds it.
@@ -226,8 +252,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		for (int i = 0; i < typed.length; i++) {
 			BoardDesign.Connector connector = board.outputs().get(i);
 			if (BoardDesign.isDisplay(connector.width())) {
-				BlockPos pos = worldPosition.relative(Direction.from3DDataValue(connector.side()));
-				for (ConsoleBlockEntity console : attached(pos, ConsoleBlockEntity.class)) {
+				for (ConsoleBlockEntity console : attached(connector.side(), ConsoleBlockEntity.class)) {
 					typed[i] |= console.keys();
 				}
 			}
@@ -238,12 +263,11 @@ public class WorkbenchBlockEntity extends BlockEntity {
 			for (int i = 0; i < step.outputs().length; i++) {
 				BoardDesign.Connector connector = board.outputs().get(i);
 				if (BoardDesign.isDisplay(connector.width())) {
-					Direction side = Direction.from3DDataValue(connector.side());
-					for (DisplayBlockEntity display : displays(worldPosition.relative(side))) {
+					for (DisplayBlockEntity display : displays(connector.side())) {
 						display.draw(step.frames()[i]);
 					}
 					if (step.texts()[i] != null) {
-						for (ConsoleBlockEntity console : attached(worldPosition.relative(side), ConsoleBlockEntity.class)) {
+						for (ConsoleBlockEntity console : attached(connector.side(), ConsoleBlockEntity.class)) {
 							console.show(step.texts()[i]);
 						}
 					}
@@ -257,9 +281,16 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		}
 	}
 
-	/** The device at the position, or every such device on the cable that starts there. */
-	private <T extends BlockEntity> Set<T> attached(BlockPos pos, Class<T> type) {
+	/** The devices of this kind on a connector, directly or through the cable there. */
+	private <T extends BlockEntity> Set<T> attached(int side, Class<T> type) {
 		Set<T> found = new LinkedHashSet<>();
+		for (BlockPos pos : targets(side)) {
+			find(pos, type, found);
+		}
+		return found;
+	}
+
+	private <T extends BlockEntity> void find(BlockPos pos, Class<T> type, Set<T> found) {
 		if (level.getBlockState(pos).getBlock() instanceof CableBlock) {
 			for (BlockPos cable : CableBlock.network(level, pos)) {
 				for (Direction direction : Direction.values()) {
@@ -272,19 +303,18 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		} else if (type.isInstance(level.getBlockEntity(pos))) {
 			found.add(type.cast(level.getBlockEntity(pos)));
 		}
-		return found;
 	}
 
-	private Set<DisplayBlockEntity> displays(BlockPos pos) {
+	private Set<DisplayBlockEntity> displays(int side) {
 		Set<DisplayBlockEntity> screens = new LinkedHashSet<>();
-		attached(pos, DisplayBlockEntity.class).forEach(display -> screens.add(display.screen()));
+		attached(side, DisplayBlockEntity.class).forEach(display -> screens.add(display.screen()));
 		return screens;
 	}
 
-	/** What the keyboards at the position, or on the cable there, are sending. */
-	private long typed(BlockPos pos, int width) {
+	/** What the keyboards on a connector are sending. */
+	private long typed(int side, int width) {
 		long value = 0;
-		for (KeyboardBlockEntity keyboard : attached(pos, KeyboardBlockEntity.class)) {
+		for (KeyboardBlockEntity keyboard : attached(side, KeyboardBlockEntity.class)) {
 			if (width == BoardDesign.KEYS_WIDTH) {
 				value |= keyboard.keys();
 			} else if (value == 0) {
@@ -298,7 +328,7 @@ public class WorkbenchBlockEntity extends BlockEntity {
 		if (!Arrays.equals(signals, next)) {
 			System.arraycopy(next, 0, signals, 0, signals.length);
 			if (level != null && !isRemoved()) {
-				level.updateNeighborsAt(worldPosition, getBlockState().getBlock(), null);
+				sendSignals();
 			}
 		}
 	}
